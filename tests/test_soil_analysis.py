@@ -15,8 +15,8 @@ def test_valid_soil_analysis():
     )
 
     assert result.validate() is True
-    assert result.assess_ph()["category"] == "near_neutral"
-    assert result.assess_salinity()["status"] == "non_salinescreen"
+    assert result.assess_ph()["category"] == "neutral"
+    assert result.assess_salinity()["status"] == "non_saline"
 
 
 def test_invalid_ph_is_rejected():
@@ -53,7 +53,7 @@ def test_ece_salinity_screening():
         ec_method="ECe",
     )
 
-    assert result.assess_salinity()["status"] == "moderately_salinescreen"
+    assert result.assess_salinity()["status"] == "moderately_saline"
 
 
 def test_report_identifies_missing_nutrients():
