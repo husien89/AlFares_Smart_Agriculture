@@ -1,4 +1,3 @@
-cat > tests/test_api.py <<'PY'
 from fastapi.testclient import TestClient
 
 from al_fares_agri.api.app import app, get_store
@@ -19,7 +18,7 @@ def make_client(tmp_path):
     return TestClient(app)
 
 
-def test_health_and_dashboard(tmp_path):
+def test_health_and_empty_dashboard(tmp_path):
     client = make_client(tmp_path)
 
     try:
@@ -27,9 +26,10 @@ def test_health_and_dashboard(tmp_path):
         assert response.status_code == 200
         assert response.json()["status"] == "ok"
 
-        response = client.get("/api/v1/dashboard")
-        assert response.status_code == 200
-        assert response.json()["farms"] == 0
+        dashboard = client.get("/api/v1/dashboard")
+        assert dashboard.status_code == 200
+        assert dashboard.json()["farms"] == 0
+        assert dashboard.json()["fields"] == 0
 
     finally:
         app.dependency_overrides.clear()
@@ -42,9 +42,9 @@ def test_create_farm_and_field(tmp_path):
         farm = client.post(
             "/api/v1/farms",
             json={
-                "name": "مزرعة الاختبار",
+                "name": "مزرعة الفارس",
                 "region": "تل أبيض",
-                "village": "اختبار",
+                "village": "ريف تل أبيض",
             },
         )
 
@@ -55,10 +55,12 @@ def test_create_farm_and_field(tmp_path):
             "/api/v1/fields",
             json={
                 "farm_id": farm_id,
-                "name": "الحقل الأول",
+                "name": "حقل القمح",
                 "area_ha": 12.5,
                 "latitude": 36.7,
                 "longitude": 38.95,
+                "soil_type": "طينية",
+                "irrigation_type": "تنقيط",
             },
         )
 
@@ -71,9 +73,55 @@ def test_create_farm_and_field(tmp_path):
 
         assert fields.status_code == 200
         assert len(fields.json()) == 1
+        assert fields.json()[0]["area_ha"] == 12.5
 
         dashboard = client.get("/api/v1/dashboard")
+        assert dashboard.json()["farms"] == 1
         assert dashboard.json()["fields"] == 1
+        assert dashboard.json()["area_ha"] == 12.5
+
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_create_crop_season(tmp_path):
+    client = make_client(tmp_path)
+
+    try:
+        farm = client.post(
+            "/api/v1/farms",
+            json={
+                "name": "مزرعة الاختبار",
+                "region": "الرقة",
+            },
+        )
+        farm_id = farm.json()["id"]
+
+        field = client.post(
+            "/api/v1/fields",
+            json={
+                "farm_id": farm_id,
+                "name": "الحقل الأول",
+                "area_ha": 10,
+            },
+        )
+        field_id = field.json()["id"]
+
+        season = client.post(
+            "/api/v1/seasons",
+            json={
+                "field_id": field_id,
+                "crop_code": "wheat",
+                "season_name": "2026-2027",
+                "status": "active",
+            },
+        )
+
+        assert season.status_code == 201
+        assert season.json()["id"] > 0
+
+        dashboard = client.get("/api/v1/dashboard")
+        assert dashboard.json()["seasons"] == 1
 
     finally:
         app.dependency_overrides.clear()
@@ -96,4 +144,22 @@ def test_invalid_field_payload(tmp_path):
 
     finally:
         app.dependency_overrides.clear()
-PY
+
+
+def test_field_for_missing_farm(tmp_path):
+    client = make_client(tmp_path)
+
+    try:
+        response = client.post(
+            "/api/v1/fields",
+            json={
+                "farm_id": 999,
+                "name": "حقل غير موجود",
+                "area_ha": 5,
+            },
+        )
+
+        assert response.status_code == 404
+
+    finally:
+        app.dependency_overrides.clear()
