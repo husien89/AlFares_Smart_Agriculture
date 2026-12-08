@@ -1,3 +1,5 @@
+"""FastAPI application for AL-FARES Smart Agriculture."""
+
 from __future__ import annotations
 
 import os
@@ -18,11 +20,15 @@ app = FastAPI(
 )
 
 
-def get_store() -> Generator[AgriculturalStore, None, None]:
-    """Provide a database connection and manage its transaction."""
-    path = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
+# ============================================================
+# Database dependency
+# ============================================================
 
-    with AgriculturalStore(path) as store:
+def get_store() -> Generator[AgriculturalStore, None, None]:
+    """Provide a transactional database connection for each request."""
+    database_path = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
+
+    with AgriculturalStore(database_path) as store:
         yield store
 
 
@@ -30,7 +36,7 @@ StoreDependency = Annotated[AgriculturalStore, Depends(get_store)]
 
 
 # ============================================================
-# Request Models
+# Request models
 # ============================================================
 
 class FarmCreate(BaseModel):
@@ -61,7 +67,7 @@ class SeasonCreate(BaseModel):
 
 
 # ============================================================
-# General Endpoints
+# General endpoints
 # ============================================================
 
 @app.get("/")
@@ -83,7 +89,7 @@ def health() -> dict[str, str]:
 # ============================================================
 
 @app.get("/api/v1/dashboard")
-def dashboard(store: StoreDependency):
+def dashboard(store: StoreDependency) -> dict:
     return store.get_dashboard_summary()
 
 
@@ -92,7 +98,7 @@ def dashboard(store: StoreDependency):
 # ============================================================
 
 @app.get("/api/v1/farms")
-def list_farms(store: StoreDependency):
+def list_farms(store: StoreDependency) -> list[dict]:
     return store.list_farms()
 
 
@@ -148,7 +154,7 @@ def create_field(
 
 
 # ============================================================
-# Growing Seasons
+# Growing seasons
 # ============================================================
 
 @app.post("/api/v1/seasons", status_code=201)
@@ -171,4 +177,3 @@ def create_season(
             status_code=404,
             detail="Field not found",
         ) from exc
-
