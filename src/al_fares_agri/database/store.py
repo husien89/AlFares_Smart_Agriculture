@@ -501,16 +501,17 @@ class AgriculturalStore:
         return [dict(row) for row in rows.fetchall()]
 
     def get_dashboard_summary(self) -> dict[str, int | float]:
-        row = self._connection.execute(
-            """
-            SELECT
-                (SELECT COUNT(*) FROM farms) AS farms,
-                (SELECT COUNT(*) FROM fields) AS fields,
-                (SELECT COALESCE(SUM(area_ha), 0) FROM fields) AS area_ha,
-                (SELECT COUNT(*) FROM seasons) AS seasons,
-                (SELECT COUNT(*) FROM soil_tests) AS soil_tests,
-                (SELECT COUNT(*) FROM field_operations) AS operations
-            """
-        ).fetchone()
+    row = self._connection.execute(
+        """
+        SELECT
+            (SELECT COUNT(*) FROM farms) AS farms,
+            (SELECT COUNT(*) FROM fields) AS fields,
+            (SELECT COALESCE(SUM(area_ha), 0)
+                FROM fields) AS area_ha,
+            (SELECT COUNT(*) FROM seasons) AS seasons,
+            (SELECT COUNT(*) FROM soil_tests) AS soil_tests,
+            (SELECT COUNT(*) FROM field_operations) AS operations
+        """
+    ).fetchone()
 
-        return dict(row)
+    return dict(row)
