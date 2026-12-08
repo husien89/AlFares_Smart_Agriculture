@@ -1,0 +1,70 @@
+import pytest
+
+from al_fares_agri.soil import SoilAnalysis
+
+
+def test_valid_soil_analysis():
+    result = SoilAnalysis(
+        ph=7.2,
+        ec_ds_m=1.4,
+        ec_method="ECe",
+        nitrogen_mg_kg=28,
+        phosphorus_mg_kg=14,
+        potassium_mg_kg=210,
+        organic_matter_percent=2.1,
+    )
+
+    assert result.validate() is True
+    assert result.assess_ph()["category"] == "near_neutral"
+    assert result.assess_salinity()["status"] == "non_salinescreen"
+
+
+def test_invalid_ph_is_rejected():
+    with pytest.raises(ValueError):
+        SoilAnalysis(ph=15)
+
+
+def test_negative_nutrient_is_rejected():
+    with pytest.raises(ValueError):
+        SoilAnalysis(ph=7, nitrogen_mg_kg=-1)
+
+
+def test_ec_requires_measurement_method():
+    with pytest.raises(ValueError):
+        SoilAnalysis(ph=7, ec_ds_m=2.5)
+
+
+def test_unknown_ec_method_is_not_classified_as_ece():
+    result = SoilAnalysis(
+        ph=7.1,
+        ec_ds_m=3.0,
+        ec_method="1:5",
+    )
+
+    assessment = result.assess_salinity()
+
+    assert assessment["status"] == "method_not_comparable"
+
+
+def test_ece_salinity_screening():
+    result = SoilAnalysis(
+        ph=7.5,
+        ec_ds_m=5.2,
+        ec_method="ECe",
+    )
+
+    assert result.assess_salinity()["status"] == "moderately_salinescreen"
+
+
+def test_report_identifies_missing_nutrients():
+    result = SoilAnalysis(
+        ph=7.0,
+        source="estimated",
+    )
+
+    report = result.to_report()
+
+    assert report["source"] == "estimated"
+    assert len(report["missing_nutrients"]) == 3
+    assert report["organic_matter_percent"] is None
+    assert any("تقديرات" in note for note in report["notes"])
