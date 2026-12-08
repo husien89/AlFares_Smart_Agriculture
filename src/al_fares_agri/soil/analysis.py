@@ -1,8 +1,9 @@
+
 """Soil test validation and cautious interpretation.
 
-Concentrations are reported in mg/kg unless the laboratory specifies otherwise.
-Electrical conductivity must include its measurement method before interpretation.
-This module does not generate fertilizer prescriptions.
+Nutrient concentrations are reported in mg/kg unless the laboratory
+specifies another unit. EC interpretation requires a known measurement
+method. This module does not generate fertilizer prescriptions.
 """
 
 from __future__ import annotations
@@ -16,19 +17,7 @@ DataSource = Literal["measured", "estimated"]
 
 @dataclass(frozen=True)
 class SoilAnalysis:
-    """A laboratory or field soil-test record.
-
-    Args:
-        ph: Soil pH, measured on the laboratory's stated method.
-        ec_ds_m: Electrical conductivity in dS/m.
-        ec_method: Use "ECe" only for saturated-paste extract conductivity.
-        nitrogen_mg_kg: Reported nitrogen concentration in mg/kg.
-        phosphorus_mg_kg: Reported phosphorus concentration in mg/kg.
-        potassium_mg_kg: Reported potassium concentration in mg/kg.
-        organic_matter_percent: Organic matter as a percentage.
-        source: Whether values are measured or estimated.
-        laboratory_method: Optional laboratory method/reference.
-    """
+    """A laboratory or field soil-test record."""
 
     ph: float
     ec_ds_m: float | None = None
@@ -45,7 +34,9 @@ class SoilAnalysis:
             raise ValueError("Soil pH must be between 0 and 14.")
 
         if self.source not in ("measured", "estimated"):
-            raise ValueError("source must be 'measured' or 'estimated'.")
+            raise ValueError(
+                "source must be 'measured' or 'estimated'."
+            )
 
         numeric_fields = {
             "ec_ds_m": self.ec_ds_m,
@@ -61,19 +52,22 @@ class SoilAnalysis:
 
         if self.ec_ds_m is not None and not self.ec_method:
             raise ValueError(
-                "ec_method is required when electrical conductivity is provided."
+                "ec_method is required when EC is provided."
             )
 
         if self.organic_matter_percent is not None:
             if self.organic_matter_percent > 100:
-                raise ValueError("Organic matter percentage cannot exceed 100.")
+                raise ValueError(
+                    "Organic matter percentage cannot exceed 100."
+                )
 
     def validate(self) -> bool:
-        """Return True when the supplied values pass validation."""
+        """Return True when supplied values pass validation."""
         return True
 
     def assess_ph(self) -> dict[str, str]:
-        """Provide a broad pH interpretation, not a crop-specific diagnosis."""
+        """Provide broad pH interpretation, not crop-specific diagnosis."""
+
         if self.ph < 5.5:
             category = "strongly_acidic"
             message = "التربة حمضية؛ يلزم تفسير النتيجة وفق نوع التربة والمحصول."
@@ -98,9 +92,10 @@ class SoilAnalysis:
     def assess_salinity(self) -> dict[str, str | float | None]:
         """Interpret salinity only when EC is saturated-paste ECe.
 
-        The common screening bands below are broad reference bands.
-        Crop tolerance, soil texture, drainage and sampling depth matter.
+        These are broad screening bands. Crop tolerance, soil texture,
+        drainage and sampling depth must also be considered.
         """
+
         if self.ec_ds_m is None:
             return {
                 "status": "not_available",
@@ -119,20 +114,21 @@ class SoilAnalysis:
             }
 
         ec = self.ec_ds_m
+
         if ec < 2:
-            status = "non_salinescreen"
+            status = "non_saline"
             message = "ملوحة منخفضة وفق فحص ECe العام."
         elif ec < 4:
-            status = "slightly_salinescreen"
+            status = "slightly_saline"
             message = "ملوحة خفيفة؛ تختلف الاستجابة حسب المحصول."
         elif ec < 8:
-            status = "moderately_salinescreen"
+            status = "moderately_saline"
             message = "ملوحة متوسطة؛ يلزم تقييم تحمل المحصول والصرف."
         elif ec < 16:
-            status = "strongly_salinescreen"
+            status = "strongly_saline"
             message = "ملوحة مرتفعة؛ يلزم تقييم متخصص لإدارة التربة والمياه."
         else:
-            status = "very_high_salinescreen"
+            status = "very_high_salinity"
             message = "ملوحة مرتفعة جداً؛ يلزم تحليل متخصص قبل اتخاذ القرار."
 
         return {
@@ -143,6 +139,7 @@ class SoilAnalysis:
 
     def to_report(self) -> dict[str, object]:
         """Return a structured report while preserving data provenance."""
+
         nutrient_values = {
             "nitrogen_mg_kg": self.nitrogen_mg_kg,
             "phosphorus_mg_kg": self.phosphorus_mg_kg,
@@ -150,7 +147,9 @@ class SoilAnalysis:
         }
 
         missing_nutrients = [
-            name for name, value in nutrient_values.items() if value is None
+            name
+            for name, value in nutrient_values.items()
+            if value is None
         ]
 
         notes = [
@@ -159,7 +158,9 @@ class SoilAnalysis:
         ]
 
         if self.source == "estimated":
-            notes.append("بعض أو كل القيم مدخلة كتقديرات وليست قياسات مخبرية.")
+            notes.append(
+                "بعض أو كل القيم مدخلة كتقديرات وليست قياسات مخبرية."
+            )
 
         return {
             "source": self.source,
@@ -173,4 +174,4 @@ class SoilAnalysis:
             "missing_nutrients": missing_nutrients,
             "organic_matter_percent": self.organic_matter_percent,
             "notes": notes,
-            }
+        }
