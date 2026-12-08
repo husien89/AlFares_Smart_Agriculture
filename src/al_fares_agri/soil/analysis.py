@@ -1,179 +1,171 @@
+cd /opt/alfaris/repo
+
+cat > src/al_fares_agri/soil/analysis.py <<'PY'
+"""Validation and preliminary interpretation of soil measurements.
+
+Salinity thresholds assume electrical conductivity of the saturation-paste
+extract (ECe), measured in dS/m at 25 °C.
+
+Other extraction methods, such as 1:5 soil-water extracts, must not be
+interpreted using these thresholds without a locally validated conversion.
+
+This module provides preliminary screening, not fertilizer prescriptions
+or a complete assessment of crop suitability.
+"""
+
+from __future__ import annotations
+
 from dataclasses import dataclass
 from math import isfinite
-from typing import Literal
+from numbers import Real
 
 
-DataSource = Literal["measured", "estimated"]
+@dataclass(frozen=True, slots=True)
+class SoilReport:
+    """Preliminary soil interpretation."""
+
+    ph_class: str
+    salinity_class: str
+    observations: tuple[str, ...]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class SoilAnalysis:
-    """Validated soil analysis with measurement provenance."""
+    """Basic soil measurements.
+
+    Args:
+        ph: Soil pH, expected range 0..14.
+        salinity: Electrical conductivity in dS/m (ECe basis).
+        organic_matter_pct: Optional organic matter percentage, 0..100.
+    """
 
     ph: float
-    ec_ds_m: float | None = None
-    ec_method: str | None = None
+    salinity: float
+    organic_matter_pct: float | None = None
 
-    nitrogen_mg_kg: float | None = None
-    phosphorus_mg_kg: float | None = None
-    potassium_mg_kg: float | None = None
-
-    organic_matter_percent: float | None = None
-
-    source: DataSource = "measured"
-    laboratory_method: str | None = None
-
-    def __post_init__(self) -> None:
-        numeric_values = {
-            "ph": self.ph,
-            "ec_ds_m": self.ec_ds_m,
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-            "organic_matter_percent": self.organic_matter_percent,
-        }
-
-        for name, value in numeric_values.items():
-            if value is not None and not isfinite(value):
-                raise ValueError(f"{name} must be a finite number.")
-
-        if not 0 <= self.ph <= 14:
-            raise ValueError("Soil pH must be between 0 and 14.")
-
-        if self.source not in ("measured", "estimated"):
-            raise ValueError(
-                "source must be 'measured' or 'estimated'."
-            )
-
-        if self.ec_ds_m is not None:
-            if self.ec_ds_m < 0:
-                raise ValueError("EC cannot be negative.")
-
-            if not self.ec_method or not self.ec_method.strip():
-                raise ValueError(
-                    "ec_method is required when EC is provided."
-                )
-
-        nutrients = {
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-        }
-
-        for name, value in nutrients.items():
-            if value is not None and value < 0:
-                raise ValueError(f"{name} cannot be negative.")
-
-        if self.organic_matter_percent is not None:
-            if not 0 <= self.organic_matter_percent <= 100:
-                raise ValueError(
-                    "Organic matter must be between 0 and 100 percent."
-                )
+    @staticmethod
+    def _is_valid_number(value: object) -> bool:
+        """Check that a value is a finite real number, excluding booleans."""
+        return (
+            isinstance(value, Real)
+            and not isinstance(value, bool)
+            and isfinite(value)
+        )
 
     def validate(self) -> bool:
+        """Return True only when all supplied measurements are valid."""
+        if not self._is_valid_number(self.ph):
+            return False
+
+        if not self._is_valid_number(self.salinity):
+            return False
+
+        if not 0 <= self.ph <= 14:
+            return False
+
+        if self.salinity < 0:
+            return False
+
+        if self.organic_matter_pct is not None:
+            if not self._is_valid_number(self.organic_matter_pct):
+                return False
+
+            if not 0 <= self.organic_matter_pct <= 100:
+                return False
+
         return True
 
-    def assess_ph(self) -> dict:
-        if self.ph < 6.5:
-            status = "acidic"
-        elif self.ph <= 7.5:
-            status = "neutral"
+    def validate_or_raise(self) -> None:
+        """Raise ValueError with a useful message for invalid measurements."""
+        if not self._is_valid_number(self.ph):
+            raise ValueError("pH must be a finite real number")
+
+        if not 0 <= self.ph <= 14:
+            raise ValueError("pH must be between 0 and 14")
+
+        if not self._is_valid_number(self.salinity):
+            raise ValueError("salinity must be a finite real number")
+
+        if self.salinity < 0:
+            raise ValueError("salinity cannot be negative")
+
+        if self.organic_matter_pct is not None:
+            if not self._is_valid_number(self.organic_matter_pct):
+                raise ValueError("organic matter must be a finite real number")
+
+            if not 0 <= self.organic_matter_pct <= 100:
+                raise ValueError(
+                    "organic matter must be between 0 and 100 percent"
+                )
+
+    def interpret(self) -> SoilReport:
+        """Return cautious preliminary classifications."""
+        self.validate_or_raise()
+
+        if self.ph < 5.5:
+            ph_class = "acidic"
+            ph_note = (
+                "التربة حمضية؛ تحقّق مخبرياً من الحاجة إلى المعالجة "
+                "قبل إضافة أي مادة."
+            )
+        elif self.ph < 7.5:
+            ph_class = "near_neutral"
+            ph_note = "درجة الحموضة قريبة من المتعادل."
+        elif self.ph < 8.5:
+            ph_class = "alkaline"
+            ph_note = (
+                "التربة قلوية؛ افحص توفر العناصر الصغرى وخصائص التربة "
+                "قبل أي إضافة."
+            )
         else:
-            status = "alkaline"
+            ph_class = "strongly_alkaline"
+            ph_note = (
+                "قلوية مرتفعة؛ يلزم تقييم مخبري ومراجعة مصدر القلوية."
+            )
 
-        return {
-            "status": status,
-            "category": status,
-            "ph": self.ph,
-        }
-
-    def assess_salinity(self) -> dict:
-        if self.ec_ds_m is None:
-            return {
-                "status": "unknown",
-                "ec_ds_m": None,
-                "ec_method": None,
-                "message": "EC measurement is not available.",
-            }
-
-        method = self.ec_method.strip().upper()
-
-        if method != "ECE":
-            return {
-                "status": "method_not_comparable",
-                "ec_ds_m": self.ec_ds_m,
-                "ec_method": self.ec_method,
-                "message": (
-                    "This EC method cannot be classified using "
-                    "ECe salinity thresholds."
-                ),
-            }
-
-        ec = self.ec_ds_m
-
-        if ec < 2:
-            status = "non_saline"
-        elif ec < 4:
-            status = "slightly_saline"
-        elif ec < 8:
-            status = "moderately_saline"
-        elif ec < 16:
-            status = "strongly_saline"
+        # General ECe screening bands; crop tolerance varies.
+        if self.salinity < 2:
+            salinity_class = "non_saline"
+            salinity_note = "الملوحة منخفضة وفق تصنيف ECe الإرشادي."
+        elif self.salinity < 4:
+            salinity_class = "slightly_saline"
+            salinity_note = "توجد ملوحة خفيفة؛ راعِ حساسية المحصول."
+        elif self.salinity < 8:
+            salinity_class = "moderately_saline"
+            salinity_note = "الملوحة متوسطة وقد تؤثر في المحاصيل الحساسة."
+        elif self.salinity < 16:
+            salinity_class = "strongly_saline"
+            salinity_note = "الملوحة مرتفعة؛ يلزم تقييم الصرف ومياه الري."
         else:
-            status = "very_high_salinity"
-
-        return {
-            "status": status,
-            "ec_ds_m": ec,
-            "ec_method": self.ec_method,
-            "unit": "dS/m",
-        }
-
-    def to_report(self) -> dict:
-        nutrients = {
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-        }
-
-        missing_nutrients = [
-            name
-            for name, value in nutrients.items()
-            if value is None
-        ]
-
-        notes = []
-
-        if self.source == "estimated":
-            notes.append(
-                "هذه البيانات تقديرات وليست قياسات مخبرية مؤكدة."
+            salinity_class = "very_strongly_saline"
+            salinity_note = (
+                "الملوحة مرتفعة جداً؛ اطلب تقييماً متخصصاً قبل الزراعة."
             )
 
-        if missing_nutrients:
-            notes.append(
-                "بعض العناصر الغذائية غير متوفرة في التحليل."
-            )
+        observations = [ph_note, salinity_note]
 
-        if self.ec_ds_m is not None and (
-            self.ec_method.strip().upper() != "ECE"
-        ):
-            notes.append(
-                "لا يمكن تصنيف الملوحة باستخدام حدود ECe "
-                "لأن طريقة قياس EC مختلفة."
-            )
+        if self.organic_matter_pct is not None:
+            if self.organic_matter_pct < 1:
+                observations.append(
+                    "المادة العضوية منخفضة جداً وفق قيمة الفحص المدخلة."
+                )
+            elif self.organic_matter_pct < 2:
+                observations.append(
+                    "المادة العضوية منخفضة؛ قارنها بنوع التربة والمنطقة."
+                )
+            else:
+                observations.append(
+                    "سُجلت المادة العضوية؛ يلزم تفسيرها وفق طريقة المختبر."
+                )
 
-        return {
-            "source": self.source,
-            "ph": self.ph,
-            "ph_assessment": self.assess_ph(),
-            "ec_ds_m": self.ec_ds_m,
-            "ec_method": self.ec_method,
-            "salinity_assessment": self.assess_salinity(),
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-            "organic_matter_percent": self.organic_matter_percent,
-            "missing_nutrients": missing_nutrients,
-            "laboratory_method": self.laboratory_method,
-            "notes": notes,
-        }
+        observations.append(
+            "هذا فحص أولي فقط؛ لا يحدد جرعات السماد أو صلاحية المحصول "
+            "دون بيانات إضافية."
+        )
+
+        return SoilReport(
+            ph_class=ph_class,
+            salinity_class=salinity_class,
+            observations=tuple(observations),
+        )
+PY
