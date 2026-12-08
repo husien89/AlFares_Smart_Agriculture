@@ -1,8 +1,11 @@
-cat > src/al_fares_agri/api/app.py <<'PY'
+
+"""REST API for AL-FARES Smart Agriculture."""
+
 from __future__ import annotations
 
 import os
 import sqlite3
+from pathlib import Path
 from typing import Any, Generator
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -12,9 +15,9 @@ from al_fares_agri.database import AgriculturalStore
 
 
 app = FastAPI(
-    title="Al-Fares Smart Agriculture",
-    description="واجهة إدارة البيانات الزراعية لمنظومة الفارس",
-    version="0.4.0",
+    title="منظومة الفارس لتقنيات الزراعة الذكية",
+    description="إدارة وتحليل العمليات الزراعية والمزارع والحقول",
+    version="0.2.0",
 )
 
 
@@ -23,9 +26,7 @@ def get_store() -> Generator[AgriculturalStore, None, None]:
         "ALFARES_DATABASE_PATH",
         "data/alfaris.db",
     )
-
     store = AgriculturalStore(database_path)
-
     try:
         yield store
     finally:
@@ -60,23 +61,23 @@ class SeasonCreate(BaseModel):
 
 
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {
-        "name": "Al-Fares Smart Agriculture",
-        "version": "0.4.0",
+        "name": "AL-FARES Smart Agriculture",
+        "version": "0.2.0",
         "documentation": "/docs",
     }
 
 
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
 @app.get("/api/v1/dashboard")
 def dashboard(
     store: AgriculturalStore = Depends(get_store),
-):
+) -> dict[str, Any]:
     return store.get_dashboard_summary()
 
 
@@ -91,29 +92,19 @@ def list_farms(
 def create_farm(
     payload: FarmCreate,
     store: AgriculturalStore = Depends(get_store),
-):
+) -> dict[str, int]:
     try:
-        farm_id = store.add_farm(
-            name=payload.name,
-            region=payload.region,
-            owner_name=payload.owner_name,
-            village=payload.village,
-        )
-
+        farm_id = store.add_farm(**payload.model_dump())
         return {"id": farm_id}
-
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 @app.get("/api/v1/fields")
 def list_fields(
     farm_id: int | None = None,
     store: AgriculturalStore = Depends(get_store),
-):
+) -> list[dict[str, Any]]:
     return store.list_fields(farm_id=farm_id)
 
 
@@ -121,17 +112,12 @@ def list_fields(
 def create_field(
     payload: FieldCreate,
     store: AgriculturalStore = Depends(get_store),
-):
+) -> dict[str, int]:
     try:
         field_id = store.add_field(**payload.model_dump())
         return {"id": field_id}
-
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
-
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=404,
@@ -143,20 +129,14 @@ def create_field(
 def create_season(
     payload: SeasonCreate,
     store: AgriculturalStore = Depends(get_store),
-):
+) -> dict[str, int]:
     try:
         season_id = store.add_season(**payload.model_dump())
         return {"id": season_id}
-
     except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
-
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=404,
             detail="الحقل غير موجود",
         ) from exc
-PY
