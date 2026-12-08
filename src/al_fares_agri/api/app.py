@@ -21,7 +21,6 @@ app = FastAPI(
 def get_store() -> Generator[AgriculturalStore, None, None]:
     path = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
     store = AgriculturalStore(path)
-
     try:
         yield store
     finally:
