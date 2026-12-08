@@ -1,6 +1,6 @@
 import pytest
 
-from al_fares_agri.soil import SoilAnalysis
+from al_fares_agri.soil.analysis import SoilAnalysis
 
 
 def test_valid_soil_analysis():
@@ -15,7 +15,7 @@ def test_valid_soil_analysis():
     )
 
     assert result.validate() is True
-    assert result.assess_ph()["category"] == "neutral"
+    assert result.assess_ph()["status"] == "neutral"
     assert result.assess_salinity()["status"] == "non_saline"
 
 
@@ -26,12 +26,18 @@ def test_invalid_ph_is_rejected():
 
 def test_negative_nutrient_is_rejected():
     with pytest.raises(ValueError):
-        SoilAnalysis(ph=7, nitrogen_mg_kg=-1)
+        SoilAnalysis(
+            ph=7,
+            nitrogen_mg_kg=-1,
+        )
 
 
 def test_ec_requires_measurement_method():
     with pytest.raises(ValueError):
-        SoilAnalysis(ph=7, ec_ds_m=2.5)
+        SoilAnalysis(
+            ph=7,
+            ec_ds_m=2.5,
+        )
 
 
 def test_unknown_ec_method_is_not_classified_as_ece():
@@ -53,7 +59,26 @@ def test_ece_salinity_screening():
         ec_method="ECe",
     )
 
-    assert result.assess_salinity()["status"] == "moderately_saline"
+    assert (
+        result.assess_salinity()["status"]
+        == "moderately_saline"
+    )
+
+
+def test_non_saline_soil():
+    result = SoilAnalysis(
+        ph=7.0,
+        ec_ds_m=1.0,
+        ec_method="ECe",
+    )
+
+    assert result.assess_salinity()["status"] == "non_saline"
+
+
+def test_missing_salinity_measurement():
+    result = SoilAnalysis(ph=7.0)
+
+    assert result.assess_salinity()["status"] == "unknown"
 
 
 def test_report_identifies_missing_nutrients():
@@ -67,4 +92,37 @@ def test_report_identifies_missing_nutrients():
     assert report["source"] == "estimated"
     assert len(report["missing_nutrients"]) == 3
     assert report["organic_matter_percent"] is None
-    assert any("تقديرات" in note for note in report["notes"])
+    assert any(
+        "تقديرات" in note
+        for note in report["notes"]
+    )
+
+
+def test_invalid_organic_matter_is_rejected():
+    with pytest.raises(ValueError):
+        SoilAnalysis(
+            ph=7.0,
+            organic_matter_percent=120,
+        )
+
+
+def test_all_salinity_categories():
+    cases = [
+        (1.0, "non_saline"),
+        (3.0, "slightly_saline"),
+        (5.0, "moderately_saline"),
+        (10.0, "strongly_saline"),
+        (18.0, "very_high_salinity"),
+    ]
+
+    for ec_value, expected_status in cases:
+        result = SoilAnalysis(
+            ph=7.0,
+            ec_ds_m=ec_value,
+            ec_method="ECe",
+        )
+
+        assert (
+            result.assess_salinity()["status"]
+            == expected_status
+        )
