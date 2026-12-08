@@ -1,9 +1,9 @@
-
 from __future__ import annotations
 
 import os
 import sqlite3
-from typing import Annotated, Generator
+from collections.abc import Generator
+from typing import Annotated
 
 from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field
@@ -19,16 +19,19 @@ app = FastAPI(
 
 
 def get_store() -> Generator[AgriculturalStore, None, None]:
+    """Provide a database connection and manage its transaction."""
     path = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
-    store = AgriculturalStore(path)
-    try:
+
+    with AgriculturalStore(path) as store:
         yield store
-    finally:
-        store.close()
 
 
 StoreDependency = Annotated[AgriculturalStore, Depends(get_store)]
 
+
+# ============================================================
+# Request Models
+# ============================================================
 
 class FarmCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
@@ -57,8 +60,12 @@ class SeasonCreate(BaseModel):
     notes: str | None = None
 
 
+# ============================================================
+# General Endpoints
+# ============================================================
+
 @app.get("/")
-def root():
+def root() -> dict[str, str]:
     return {
         "name": "Al-Fares Smart Agriculture",
         "version": "0.4.0",
@@ -67,14 +74,22 @@ def root():
 
 
 @app.get("/health")
-def health():
+def health() -> dict[str, str]:
     return {"status": "ok"}
 
+
+# ============================================================
+# Dashboard
+# ============================================================
 
 @app.get("/api/v1/dashboard")
 def dashboard(store: StoreDependency):
     return store.get_dashboard_summary()
 
+
+# ============================================================
+# Farms
+# ============================================================
 
 @app.get("/api/v1/farms")
 def list_farms(store: StoreDependency):
@@ -85,19 +100,28 @@ def list_farms(store: StoreDependency):
 def create_farm(
     payload: FarmCreate,
     store: StoreDependency,
-):
+) -> dict[str, int]:
     try:
         farm_id = store.add_farm(**payload.model_dump())
         return {"id": farm_id}
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
+
+# ============================================================
+# Fields
+# ============================================================
 
 @app.get("/api/v1/fields")
 def list_fields(
     store: StoreDependency,
     farm_id: int | None = None,
-):
+) -> list[dict]:
+    """List fields, optionally filtered by farm."""
     return store.list_fields(farm_id)
 
 
@@ -105,12 +129,17 @@ def list_fields(
 def create_field(
     payload: FieldCreate,
     store: StoreDependency,
-):
+) -> dict[str, int]:
     try:
         field_id = store.add_field(**payload.model_dump())
         return {"id": field_id}
+
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=404,
@@ -118,18 +147,28 @@ def create_field(
         ) from exc
 
 
+# ============================================================
+# Growing Seasons
+# ============================================================
+
 @app.post("/api/v1/seasons", status_code=201)
 def create_season(
     payload: SeasonCreate,
     store: StoreDependency,
-):
+) -> dict[str, int]:
     try:
         season_id = store.add_season(**payload.model_dump())
         return {"id": season_id}
+
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=str(exc),
+        ) from exc
+
     except sqlite3.IntegrityError as exc:
         raise HTTPException(
             status_code=404,
             detail="Field not found",
         ) from exc
+
