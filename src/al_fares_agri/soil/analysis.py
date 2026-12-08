@@ -1,177 +1,70 @@
-
-"""Soil test validation and cautious interpretation.
-
-Nutrient concentrations are reported in mg/kg unless the laboratory
-specifies another unit. EC interpretation requires a known measurement
-method. This module does not generate fertilizer prescriptions.
-"""
-
-from __future__ import annotations
-
-from dataclasses import dataclass
-from typing import Literal
+from al_fares_agri.soil.analysis import SoilAnalysis
 
 
-DataSource = Literal["measured", "estimated"]
+def test_soil_analysis_valid_ph():
+    soil = SoilAnalysis(ph=7.0)
+
+    result = soil.assess_ph()
+
+    assert result["status"] == "neutral"
 
 
-@dataclass(frozen=True)
-class SoilAnalysis:
-    """A laboratory or field soil-test record."""
+def test_soil_analysis_acidic_ph():
+    soil = SoilAnalysis(ph=5.5)
 
-    ph: float
-    ec_ds_m: float | None = None
-    ec_method: str | None = None
-    nitrogen_mg_kg: float | None = None
-    phosphorus_mg_kg: float | None = None
-    potassium_mg_kg: float | None = None
-    organic_matter_percent: float | None = None
-    source: DataSource = "measured"
-    laboratory_method: str | None = None
+    result = soil.assess_ph()
 
-    def __post_init__(self) -> None:
-        if not 0 <= self.ph <= 14:
-            raise ValueError("Soil pH must be between 0 and 14.")
+    assert result["status"] == "acidic"
 
-        if self.source not in ("measured", "estimated"):
-            raise ValueError(
-                "source must be 'measured' or 'estimated'."
-            )
 
-        numeric_fields = {
-            "ec_ds_m": self.ec_ds_m,
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-            "organic_matter_percent": self.organic_matter_percent,
-        }
+def test_soil_analysis_alkaline_ph():
+    soil = SoilAnalysis(ph=8.5)
 
-        for name, value in numeric_fields.items():
-            if value is not None and value < 0:
-                raise ValueError(f"{name} cannot be negative.")
+    result = soil.assess_ph()
 
-        if self.ec_ds_m is not None and not self.ec_method:
-            raise ValueError(
-                "ec_method is required when EC is provided."
-            )
+    assert result["status"] == "alkaline"
 
-        if self.organic_matter_percent is not None:
-            if self.organic_matter_percent > 100:
-                raise ValueError(
-                    "Organic matter percentage cannot exceed 100."
-                )
 
-    def validate(self) -> bool:
-        """Return True when supplied values pass validation."""
-        return True
+def test_soil_analysis_moderately_saline():
+    soil = SoilAnalysis(
+        ph=7.5,
+        ec_ds_m=6.0,
+        ec_method="ECe",
+    )
 
-    def assess_ph(self) -> dict[str, str]:
-        """Provide broad pH interpretation, not crop-specific diagnosis."""
+    result = soil.assess_salinity()
 
-        if self.ph < 5.5:
-            category = "strongly_acidic"
-            message = "التربة حمضية؛ يلزم تفسير النتيجة وفق نوع التربة والمحصول."
-        elif self.ph < 6.5:
-            category = "slightly_acidic"
-            message = "التربة مائلة للحموضة."
-        elif self.ph <= 7.5:
-            category = "near_neutral"
-            message = "درجة الحموضة قريبة من التعادل."
-        elif self.ph <= 8.5:
-            category = "slightly_alkaline"
-            message = "التربة مائلة للقلوية."
-        else:
-            category = "strongly_alkaline"
-            message = "التربة مرتفعة القلوية؛ افحص الكربونات ومصدر القلوية."
+    assert result["status"] == "moderately_saline"
 
-        return {
-            "category": category,
-            "message_ar": message,
-        }
 
-    def assess_salinity(self) -> dict[str, str | float | None]:
-        """Interpret salinity only when EC is saturated-paste ECe.
+def test_soil_analysis_non_saline():
+    soil = SoilAnalysis(
+        ph=7.0,
+        ec_ds_m=1.0,
+        ec_method="ECe",
+    )
 
-        These are broad screening bands. Crop tolerance, soil texture,
-        drainage and sampling depth must also be considered.
-        """
+    result = soil.assess_salinity()
 
-        if self.ec_ds_m is None:
-            return {
-                "status": "not_available",
-                "ec_ds_m": None,
-                "message_ar": "لم تُدخل قراءة التوصيل الكهربائي EC.",
-            }
+    assert result["status"] == "non_saline"
 
-        if self.ec_method != "ECe":
-            return {
-                "status": "method_not_comparable",
-                "ec_ds_m": self.ec_ds_m,
-                "message_ar": (
-                    "لا يمكن تصنيف الملوحة دون معرفة طريقة القياس. "
-                    "حدود ECe لا تُطبّق مباشرة على مستخلص 1:5 أو طرق أخرى."
-                ),
-            }
 
-        ec = self.ec_ds_m
+def test_soil_analysis_missing_salinity():
+    soil = SoilAnalysis(ph=7.0)
 
-        if ec < 2:
-            status = "non_saline"
-            message = "ملوحة منخفضة وفق فحص ECe العام."
-        elif ec < 4:
-            status = "slightly_saline"
-            message = "ملوحة خفيفة؛ تختلف الاستجابة حسب المحصول."
-        elif ec < 8:
-            status = "moderately_saline"
-            message = "ملوحة متوسطة؛ يلزم تقييم تحمل المحصول والصرف."
-        elif ec < 16:
-            status = "strongly_saline"
-            message = "ملوحة مرتفعة؛ يلزم تقييم متخصص لإدارة التربة والمياه."
-        else:
-            status = "very_high_salinity"
-            message = "ملوحة مرتفعة جداً؛ يلزم تحليل متخصص قبل اتخاذ القرار."
+    result = soil.assess_salinity()
 
-        return {
-            "status": status,
-            "ec_ds_m": ec,
-            "message_ar": message,
-        }
+    assert result["status"] == "unknown"
 
-    def to_report(self) -> dict[str, object]:
-        """Return a structured report while preserving data provenance."""
 
-        nutrient_values = {
-            "nitrogen_mg_kg": self.nitrogen_mg_kg,
-            "phosphorus_mg_kg": self.phosphorus_mg_kg,
-            "potassium_mg_kg": self.potassium_mg_kg,
-        }
+def test_soil_analysis_ec_method_not_comparable():
+    soil = SoilAnalysis(
+        ph=7.0,
+        ec_ds_m=1.0,
+        ec_method="1:5",
+    )
 
-        missing_nutrients = [
-            name
-            for name, value in nutrient_values.items()
-            if value is None
-        ]
+    result = soil.assess_salinity()
 
-        notes = [
-            "تفسير NPK يحتاج إلى معرفة طريقة الاستخلاص ونوع التربة والمحصول.",
-            "لا تُحوّل هذه النتائج وحدها إلى جرعات سماد نهائية.",
-        ]
+    assert result["status"] == "method_not_comparable"
 
-        if self.source == "estimated":
-            notes.append(
-                "بعض أو كل القيم مدخلة كتقديرات وليست قياسات مخبرية."
-            )
-
-        return {
-            "source": self.source,
-            "laboratory_method": self.laboratory_method,
-            "ph": self.ph,
-            "ph_assessment": self.assess_ph(),
-            "ec_ds_m": self.ec_ds_m,
-            "ec_method": self.ec_method,
-            "salinity_assessment": self.assess_salinity(),
-            "nutrients": nutrient_values,
-            "missing_nutrients": missing_nutrients,
-            "organic_matter_percent": self.organic_matter_percent,
-            "notes": notes,
-        }
