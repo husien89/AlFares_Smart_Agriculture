@@ -1,5 +1,5 @@
-
 from dataclasses import dataclass
+from math import isfinite
 from typing import Literal
 
 
@@ -8,7 +8,7 @@ DataSource = Literal["measured", "estimated"]
 
 @dataclass(frozen=True)
 class SoilAnalysis:
-    """Validated soil analysis with explicit measurement provenance."""
+    """Validated soil analysis with measurement provenance."""
 
     ph: float
     ec_ds_m: float | None = None
@@ -24,6 +24,19 @@ class SoilAnalysis:
     laboratory_method: str | None = None
 
     def __post_init__(self) -> None:
+        numeric_values = {
+            "ph": self.ph,
+            "ec_ds_m": self.ec_ds_m,
+            "nitrogen_mg_kg": self.nitrogen_mg_kg,
+            "phosphorus_mg_kg": self.phosphorus_mg_kg,
+            "potassium_mg_kg": self.potassium_mg_kg,
+            "organic_matter_percent": self.organic_matter_percent,
+        }
+
+        for name, value in numeric_values.items():
+            if value is not None and not isfinite(value):
+                raise ValueError(f"{name} must be a finite number.")
+
         if not 0 <= self.ph <= 14:
             raise ValueError("Soil pH must be between 0 and 14.")
 
@@ -41,13 +54,13 @@ class SoilAnalysis:
                     "ec_method is required when EC is provided."
                 )
 
-        nutrient_values = {
+        nutrients = {
             "nitrogen_mg_kg": self.nitrogen_mg_kg,
             "phosphorus_mg_kg": self.phosphorus_mg_kg,
             "potassium_mg_kg": self.potassium_mg_kg,
         }
 
-        for name, value in nutrient_values.items():
+        for name, value in nutrients.items():
             if value is not None and value < 0:
                 raise ValueError(f"{name} cannot be negative.")
 
@@ -58,12 +71,9 @@ class SoilAnalysis:
                 )
 
     def validate(self) -> bool:
-        """Return True when the object passes validation."""
         return True
 
     def assess_ph(self) -> dict:
-        """Provide a general pH classification."""
-
         if self.ph < 6.5:
             status = "acidic"
         elif self.ph <= 7.5:
@@ -78,13 +88,6 @@ class SoilAnalysis:
         }
 
     def assess_salinity(self) -> dict:
-        """
-        Classify salinity only when EC was measured as ECe.
-
-        EC values from methods such as 1:5 are not directly
-        classified using ECe thresholds.
-        """
-
         if self.ec_ds_m is None:
             return {
                 "status": "unknown",
@@ -127,8 +130,6 @@ class SoilAnalysis:
         }
 
     def to_report(self) -> dict:
-        """Build a report while identifying missing and estimated data."""
-
         nutrients = {
             "nitrogen_mg_kg": self.nitrogen_mg_kg,
             "phosphorus_mg_kg": self.phosphorus_mg_kg,
@@ -154,12 +155,11 @@ class SoilAnalysis:
             )
 
         if self.ec_ds_m is not None and (
-            self.ec_method is None
-            or self.ec_method.strip().upper() != "ECE"
+            self.ec_method.strip().upper() != "ECE"
         ):
             notes.append(
                 "لا يمكن تصنيف الملوحة باستخدام حدود ECe "
-                "لأن طريقة قياس EC مختلفة أو غير محددة."
+                "لأن طريقة قياس EC مختلفة."
             )
 
         return {
