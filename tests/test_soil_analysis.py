@@ -1,3 +1,5 @@
+import math
+
 import pytest
 
 from al_fares_agri.soil.analysis import SoilAnalysis
@@ -26,18 +28,12 @@ def test_invalid_ph_is_rejected():
 
 def test_negative_nutrient_is_rejected():
     with pytest.raises(ValueError):
-        SoilAnalysis(
-            ph=7,
-            nitrogen_mg_kg=-1,
-        )
+        SoilAnalysis(ph=7, nitrogen_mg_kg=-1)
 
 
 def test_ec_requires_measurement_method():
     with pytest.raises(ValueError):
-        SoilAnalysis(
-            ph=7,
-            ec_ds_m=2.5,
-        )
+        SoilAnalysis(ph=7, ec_ds_m=2.5)
 
 
 def test_unknown_ec_method_is_not_classified_as_ece():
@@ -47,9 +43,7 @@ def test_unknown_ec_method_is_not_classified_as_ece():
         ec_method="1:5",
     )
 
-    assessment = result.assess_salinity()
-
-    assert assessment["status"] == "method_not_comparable"
+    assert result.assess_salinity()["status"] == "method_not_comparable"
 
 
 def test_ece_salinity_screening():
@@ -59,10 +53,7 @@ def test_ece_salinity_screening():
         ec_method="ECe",
     )
 
-    assert (
-        result.assess_salinity()["status"]
-        == "moderately_saline"
-    )
+    assert result.assess_salinity()["status"] == "moderately_saline"
 
 
 def test_non_saline_soil():
@@ -92,10 +83,7 @@ def test_report_identifies_missing_nutrients():
     assert report["source"] == "estimated"
     assert len(report["missing_nutrients"]) == 3
     assert report["organic_matter_percent"] is None
-    assert any(
-        "تقديرات" in note
-        for note in report["notes"]
-    )
+    assert any("تقديرات" in note for note in report["notes"])
 
 
 def test_invalid_organic_matter_is_rejected():
@@ -122,7 +110,19 @@ def test_all_salinity_categories():
             ec_method="ECe",
         )
 
-        assert (
-            result.assess_salinity()["status"]
-            == expected_status
-        )
+        assert result.assess_salinity()["status"] == expected_status
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("ph", math.nan),
+        ("ph", math.inf),
+        ("ec_ds_m", math.nan),
+        ("nitrogen_mg_kg", math.inf),
+        ("organic_matter_percent", math.nan),
+    ],
+)
+def test_non_finite_values_are_rejected(field, value):
+    with pytest.raises(ValueError):
+        SoilAnalysis(ph=7.0, **{field: value})
