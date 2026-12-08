@@ -1,3 +1,4 @@
+import pytest
 
 from fastapi.testclient import TestClient
 
@@ -230,13 +231,17 @@ def test_create_and_retrieve_soil_test(tmp_path):
 
         assert retrieved.status_code == 200
         records = retrieved.json()
+
         assert len(records) == 1
         assert records[0]["ph"] == 7.2
         assert records[0]["ec_ds_m"] == 1.4
         assert records[0]["ec_method"] == "ECe"
         assert records[0]["nitrogen"] == 28
         assert records[0]["organic_matter_percent"] == 2.1
-        assert records[0]["laboratory_method"] == "Laboratory analysis"
+        assert (
+            records[0]["laboratory_method"]
+            == "Laboratory analysis"
+        )
         assert records[0]["test_date"] == "2026-12-08"
 
         dashboard = client.get("/api/v1/dashboard")
@@ -287,7 +292,18 @@ def test_soil_test_requires_ec_method(tmp_path):
         app.dependency_overrides.clear()
 
 
-def test_soil_test_rejects_non_finite_values(tmp_path):
+@pytest.mark.parametrize(
+    "invalid_value",
+    [
+        "NaN",
+        "Infinity",
+        "-Infinity",
+    ],
+)
+def test_soil_test_rejects_non_finite_values(
+    tmp_path,
+    invalid_value,
+):
     client = make_client(tmp_path)
 
     try:
@@ -297,7 +313,7 @@ def test_soil_test_rejects_non_finite_values(tmp_path):
             "/api/v1/soil-tests",
             json={
                 "field_id": field_id,
-                "ph": float("nan"),
+                "ph": invalid_value,
             },
         )
 
