@@ -6,6 +6,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from al_fares_agri.soil.analysis import SoilAnalysis
+
 
 class AgriculturalStore:
     """Persistent storage for farms, fields, seasons and farm records."""
@@ -15,7 +17,8 @@ class AgriculturalStore:
 
         if self.database_path != ":memory:":
             Path(self.database_path).parent.mkdir(
-                parents=True, exist_ok=True
+                parents=True,
+                exist_ok=True,
             )
 
         self.connection = sqlite3.connect(
@@ -26,9 +29,22 @@ class AgriculturalStore:
         self.connection.execute("PRAGMA foreign_keys = ON")
         self.initialize()
 
-    def initialize(self) -> None:
-        """Create the database schema if it does not exist."""
+    def _ensure_column(self, table: str, column: str, definition: str) -> None:
+        """Add a column to an existing table without deleting stored data."""
+        existing = {
+            row["name"]
+            for row in self.connection.execute(
+                f"PRAGMA table_info({table})"
+            ).fetchall()
+        }
 
+        if column not in existing:
+            self.connection.execute(
+                f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+            )
+
+    def initialize(self) -> None:
+        """Create tables and safely extend older database schemas."""
         self.connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS farms (
@@ -100,6 +116,27 @@ class AgriculturalStore:
                 ON seasons(field_id);
             """
         )
+
+        # Additive migration: preserve all existing soil test records.
+        self._ensure_column("soil_tests", "ec_ds_m", "REAL")
+        self._ensure_column("soil_tests", "ec_method", "TEXT")
+        self._ensure_column(
+            "soil_tests",
+            "organic_matter_percent",
+            "REAL",
+        )
+        self._ensure_column(
+            "soil_tests",
+            "laboratory_method",
+            "TEXT",
+        )
+
+        self.connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_soil_tests_field
+            ON soil_tests(field_id)
+            """
+        )
         self.connection.commit()
 
     def add_farm(
@@ -154,8 +191,13 @@ class AgriculturalStore:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                farm_id, name.strip(), area_ha, latitude, longitude,
-                soil_type, irrigation_type,
+                farm_id,
+                name.strip(),
+                area_ha,
+                latitude,
+                longitude,
+                soil_type,
+                irrigation_type,
             ),
         )
         self.connection.commit()
@@ -205,13 +247,82 @@ class AgriculturalStore:
             VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                field_id, crop_code.strip().lower(),
-                season_name.strip(), sowing_date, harvest_date,
-                status, notes,
+                field_id,
+                crop_code.strip().lower(),
+                season_name.strip(),
+                sowing_date,
+                harvest_date,
+                status,
+                notes,
             ),
         )
         self.connection.commit()
         return int(cursor.lastrowid)
+
+    def add_soil_test(
+        self,
+        field_id: int,
+        analysis: SoilAnalysis,
+        test_date: str | None = None,
+    ) -> int:
+        """Persist a validated soil analysis for an existing field."""
+        if field_id <= 0:
+            raise ValueError("Field ID must be positive")
+
+        cursor = self.connection.execute(
+            """
+            INSERT INTO soil_tests (
+                field_id,
+                ph,
+                ec_ds_m,
+                ec_method,
+                nitrogen,
+                phosphorus,
+                potassium,
+                organic_matter_percent,
+                test_date,
+                source,
+                laboratory_method
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                field_id,
+                analysis.ph,
+                analysis.ec_ds_m,
+                analysis.ec_method,
+                analysis.nitrogen_mg_kg,
+                analysis.phosphorus_mg_kg,
+                analysis.potassium_mg_kg,
+                analysis.organic_matter_percent,
+                test_date,
+                analysis.source,
+                analysis.laboratory_method,
+            ),
+        )
+        self.connection.commit()
+        return int(cursor.lastrowid)
+
+    def list_soil_tests(
+        self,
+        field_id: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return soil tests, optionally filtered by field."""
+        if field_id is None:
+            rows = self.connection.execute(
+                "SELECT * FROM soil_tests ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = self.connection.execute(
+                """
+                SELECT * FROM soil_tests
+                WHERE field_id = ?
+                ORDER BY id DESC
+                """,
+                (field_id,),
+            ).fetchall()
+
+        return [dict(row) for row in rows]
 
     def get_dashboard_summary(self) -> dict[str, Any]:
         farms = self.connection.execute(
@@ -254,3 +365,4 @@ class AgriculturalStore:
 
     def close(self) -> None:
         self.connection.close()
+
