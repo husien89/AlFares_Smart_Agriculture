@@ -1,0 +1,85 @@
+import io
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from PIL import Image, UnidentifiedImageError
+
+router = APIRouter(prefix="/diagnosis", tags=["diagnosis"])
+
+MODEL_DIR = Path(os.getenv("DIAGNOSIS_MODEL_DIR", "models/plant_disease"))
+IMG_SIZE = int(os.getenv("DIAGNOSIS_IMG_SIZE", "224"))
+MIN_CONFIDENCE = float(os.getenv("DIAGNOSIS_MIN_CONF", "0.6"))
+MAX_BYTES = 8 * 1024 * 1024
+MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32)
+STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
+
+_session = None
+_labels: list[dict] = []
+
+
+def _load():
+    global _session, _labels
+    if _session is not None:
+        return
+    model_path = MODEL_DIR / "model.onnx"
+    labels_path = MODEL_DIR / "labels.json"
+    if not model_path.exists() or not labels_path.exists():
+        raise HTTPException(503, f"ملفات النموذج غير موجودة في {MODEL_DIR}")
+    import onnxruntime as ort
+
+    _session = ort.InferenceSession(
+        str(model_path), providers=["CPUExecutionProvider"]
+    )
+    _labels = json.loads(labels_path.read_text(encoding="utf-8"))
+
+
+def _preprocess(data: bytes) -> np.ndarray:
+    try:
+        img = Image.open(io.BytesIO(data)).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        raise HTTPException(400, "الملف ليس صورة صالحة")
+    img = img.resize((IMG_SIZE, IMG_SIZE))
+    arr = np.asarray(img, dtype=np.float32) / 255.0
+    arr = (arr - MEAN) / STD
+    return np.transpose(arr, (2, 0, 1))[None, ...].astype(np.float32)
+
+
+def _softmax(x: np.ndarray) -> np.ndarray:
+    e = np.exp(x - x.max())
+    return e / e.sum()
+
+
+@router.get("/health")
+def health():
+    ready = (MODEL_DIR / "model.onnx").exists()
+    return {"model_ready": ready}
+
+
+@router.post("/predict")
+async def predict(file: UploadFile = File(...)):
+    data = await file.read()
+    if len(data) > MAX_BYTES:
+        raise HTTPException(413, "الصورة كبيرة جداً (الحد 8 ميغابايت)")
+    _load()
+    x = _preprocess(data)
+    logits = _session.run(None, {_session.get_inputs()[0].name: x})[0][0]
+    if len(logits) != len(_labels):
+        raise HTTPException(500, "عدد التصنيفات لا يطابق مخرجات النموذج")
+    probs = _softmax(logits)
+    top = np.argsort(probs)[::-1][:3]
+    results = [
+        {
+            "id": _labels[i]["id"],
+            "name_ar": _labels[i].get("ar", _labels[i]["id"]),
+            "advice": _labels[i].get("advice", ""),
+            "confidence": round(float(probs[i]), 4),
+        }
+        for i in top
+    ]
+    return {
+        "certain": results[0]["confidence"] >= MIN_CONFIDENCE,
+        "results": results,
+    }
