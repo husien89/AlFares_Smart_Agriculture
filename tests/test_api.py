@@ -1,4 +1,3 @@
-cat > tests/test_api.py <<'PY'
 import pytest
 from fastapi.testclient import TestClient
 
@@ -214,4 +213,3 @@ def test_season_with_unknown_field_returns_404(client):
     )
 
     assert response.status_code == 404
-PY
