@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +25,18 @@ _SOIL_FIELDS: dict[str, tuple[str, str]] = {
     "source_status": ("source", "text"),
     "source": ("source", "text"),
 }
+
+
+def _iso_date(value: Any, name: str) -> str:
+    """Return an ISO date string (YYYY-MM-DD) or raise ValueError."""
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    try:
+        return date.fromisoformat(str(value).strip()).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an ISO date (YYYY-MM-DD)") from exc
 
 
 def _number(
@@ -81,6 +93,8 @@ class AgriculturalStore:
         return self
 
     def __exit__(self, exc_type, exc, tb) -> None:
+        if exc_type is not None:
+            self._connection.rollback()
         self.close()
 
     def _ensure_column(self, table: str, column: str, definition: str) -> None:
@@ -331,6 +345,10 @@ class AgriculturalStore:
             raise ValueError(
                 f"Invalid season status; use one of {sorted(SEASON_STATUSES)}"
             )
+        if sowing_date is not None:
+            sowing_date = _iso_date(sowing_date, "sowing_date")
+        if harvest_date is not None:
+            harvest_date = _iso_date(harvest_date, "harvest_date")
 
         cursor = self._connection.execute(
             """
@@ -367,6 +385,8 @@ class AgriculturalStore:
             raise ValueError("Operation type is required")
         if quantity is not None:
             quantity = _number(quantity, "Quantity", minimum=0)
+        if operation_date is not None:
+            operation_date = _iso_date(operation_date, "operation_date")
 
         cursor = self._connection.execute(
             """
@@ -388,6 +408,48 @@ class AgriculturalStore:
         self._connection.commit()
         return int(cursor.lastrowid)
 
+    # ------------------------------------------------------------- irrigation
+    def add_irrigation_record(
+        self,
+        field_id: int,
+        water_m3: float,
+        irrigation_date: str | None = None,
+        method: str | None = None,
+        source: str | None = None,
+    ) -> int:
+        _positive_id(field_id, "Field ID")
+        water = _number(water_m3, "water_m3", minimum=0)
+        if irrigation_date is not None:
+            irrigation_date = _iso_date(irrigation_date, "irrigation_date")
+
+        cursor = self._connection.execute(
+            """
+            INSERT INTO irrigation_records
+                (field_id, water_m3, irrigation_date, method, source)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (field_id, water, irrigation_date, method, source),
+        )
+        self._connection.commit()
+        return int(cursor.lastrowid)
+
+    def list_irrigation_records(
+        self, field_id: int | None = None
+    ) -> list[dict[str, Any]]:
+        if field_id is None:
+            rows = self._connection.execute(
+                "SELECT * FROM irrigation_records ORDER BY id DESC"
+            ).fetchall()
+        else:
+            rows = self._connection.execute(
+                """
+                SELECT * FROM irrigation_records
+                WHERE field_id = ? ORDER BY id DESC
+                """,
+                (field_id,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     # ------------------------------------------------------------------- soil
     def add_soil_test(
         self,
@@ -404,11 +466,13 @@ class AgriculturalStore:
         """
         _positive_id(field_id, "Field ID")
 
-        if analysis is None or isinstance(analysis, (str, date)):
-            # Second positional argument is the test date.
-            if analysis is not None:
-                test_date = str(analysis)
-        else:
+        if isinstance(analysis, datetime):
+            test_date = analysis.date().isoformat()
+        elif isinstance(analysis, date):
+            test_date = analysis.isoformat()
+        elif isinstance(analysis, str):
+            test_date = _iso_date(analysis, "test_date")
+        elif analysis is not None:
             for key in (
                 "ph",
                 "ec_ds_m",
@@ -424,15 +488,21 @@ class AgriculturalStore:
                 if value is not None and key not in measurements:
                     measurements[key] = value
 
+        if test_date is not None:
+            test_date = _iso_date(test_date, "test_date")
+
+        measurements = {
+            key: value for key, value in measurements.items() if value is not None
+        }
         unknown = set(measurements) - set(_SOIL_FIELDS)
         if unknown:
             raise ValueError(f"Unknown soil fields: {sorted(unknown)}")
+        if not measurements:
+            raise ValueError("At least one soil measurement is required")
 
         columns: dict[str, Any] = {}
         for key, value in measurements.items():
             column, kind = _SOIL_FIELDS[key]
-            if value is None:
-                continue
             if kind == "text":
                 columns[column] = str(value)
             elif key == "ph":
@@ -480,8 +550,7 @@ class AgriculturalStore:
         humidity_pct: float | None = None,
     ) -> int:
         _positive_id(field_id, "Field ID")
-        if not str(observed_on).strip():
-            raise ValueError("Observation date is required")
+        observed_on = _iso_date(observed_on, "observed_on")
 
         if tmin_c is not None:
             tmin_c = _number(tmin_c, "tmin_c", minimum=-90, maximum=70)
