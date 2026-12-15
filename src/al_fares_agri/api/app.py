@@ -12,11 +12,14 @@ from pydantic import BaseModel, Field
 
 from al_fares_agri.database import AgriculturalStore
 
+API_VERSION = "0.4.0"
+DATABASE_PATH = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
+
 
 app = FastAPI(
     title="Al-Fares Smart Agriculture",
     description="Agricultural management API",
-    version="0.4.0",
+    version=API_VERSION,
 )
 
 
@@ -26,9 +29,7 @@ app = FastAPI(
 
 def get_store() -> Generator[AgriculturalStore, None, None]:
     """Provide a transactional database connection for each request."""
-    database_path = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
-
-    with AgriculturalStore(database_path) as store:
+    with AgriculturalStore(DATABASE_PATH) as store:
         yield store
 
 
@@ -67,6 +68,21 @@ class SeasonCreate(BaseModel):
 
 
 # ============================================================
+# Helpers
+# ============================================================
+
+def _map_store_error(
+    exc: ValueError | sqlite3.IntegrityError, missing: str
+) -> HTTPException:
+    """ValueError -> 422, FK violation -> 404, other constraint -> 409."""
+    if isinstance(exc, ValueError):
+        return HTTPException(status_code=422, detail=str(exc))
+    if "foreign key" in str(exc).lower():
+        return HTTPException(status_code=404, detail=missing)
+    return HTTPException(status_code=409, detail=str(exc))
+
+
+# ============================================================
 # General endpoints
 # ============================================================
 
@@ -74,7 +90,7 @@ class SeasonCreate(BaseModel):
 def root() -> dict[str, str]:
     return {
         "name": "Al-Fares Smart Agriculture",
-        "version": "0.4.0",
+        "version": API_VERSION,
         "docs": "/docs",
     }
 
@@ -103,19 +119,12 @@ def list_farms(store: StoreDependency) -> list[dict]:
 
 
 @app.post("/api/v1/farms", status_code=201)
-def create_farm(
-    payload: FarmCreate,
-    store: StoreDependency,
-) -> dict[str, int]:
+def create_farm(payload: FarmCreate, store: StoreDependency) -> dict[str, int]:
     try:
         farm_id = store.add_farm(**payload.model_dump())
         return {"id": farm_id}
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise _map_store_error(exc, "Farm not found") from exc
 
 
 # ============================================================
@@ -125,32 +134,19 @@ def create_farm(
 @app.get("/api/v1/fields")
 def list_fields(
     store: StoreDependency,
-    farm_id: int | None = None,
+    farm_id: Annotated[int | None, Field(gt=0)] = None,
 ) -> list[dict]:
     """List fields, optionally filtered by farm."""
     return store.list_fields(farm_id)
 
 
 @app.post("/api/v1/fields", status_code=201)
-def create_field(
-    payload: FieldCreate,
-    store: StoreDependency,
-) -> dict[str, int]:
+def create_field(payload: FieldCreate, store: StoreDependency) -> dict[str, int]:
     try:
         field_id = store.add_field(**payload.model_dump())
         return {"id": field_id}
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
-
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail="Farm not found",
-        ) from exc
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise _map_store_error(exc, "Farm not found") from exc
 
 
 # ============================================================
@@ -158,22 +154,9 @@ def create_field(
 # ============================================================
 
 @app.post("/api/v1/seasons", status_code=201)
-def create_season(
-    payload: SeasonCreate,
-    store: StoreDependency,
-) -> dict[str, int]:
+def create_season(payload: SeasonCreate, store: StoreDependency) -> dict[str, int]:
     try:
         season_id = store.add_season(**payload.model_dump())
         return {"id": season_id}
-
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=str(exc),
-        ) from exc
-
-    except sqlite3.IntegrityError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail="Field not found",
-        ) from exc
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise _map_store_error(exc, "Field not found") from exc
