@@ -26,6 +26,117 @@ _SOIL_FIELDS: dict[str, tuple[str, str]] = {
     "source": ("source", "text"),
 }
 
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS farms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    region TEXT NOT NULL,
+    owner_name TEXT,
+    village TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS fields (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    farm_id INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    area_ha REAL NOT NULL CHECK(area_ha > 0),
+    latitude REAL,
+    longitude REAL,
+    soil_type TEXT,
+    irrigation_type TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (farm_id) REFERENCES farms(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS seasons (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field_id INTEGER NOT NULL,
+    crop_code TEXT NOT NULL,
+    season_name TEXT NOT NULL,
+    sowing_date TEXT,
+    harvest_date TEXT,
+    status TEXT NOT NULL DEFAULT 'planned',
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS soil_tests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field_id INTEGER NOT NULL,
+    ph REAL,
+    salinity REAL,
+    nitrogen REAL,
+    phosphorus REAL,
+    potassium REAL,
+    test_date TEXT,
+    source TEXT,
+    FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS irrigation_records (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field_id INTEGER NOT NULL,
+    water_m3 REAL NOT NULL CHECK(water_m3 >= 0),
+    irrigation_date TEXT,
+    method TEXT,
+    source TEXT,
+    FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS operations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    season_id INTEGER NOT NULL,
+    operation_type TEXT NOT NULL,
+    operation_date TEXT,
+    quantity REAL CHECK(quantity IS NULL OR quantity >= 0),
+    unit TEXT,
+    notes TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (season_id) REFERENCES seasons(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS weather_observations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    field_id INTEGER NOT NULL,
+    observed_on TEXT NOT NULL,
+    station TEXT,
+    tmin_c REAL,
+    tmax_c REAL,
+    rainfall_mm REAL CHECK(rainfall_mm IS NULL OR rainfall_mm >= 0),
+    wind_ms REAL CHECK(wind_ms IS NULL OR wind_ms >= 0),
+    humidity_pct REAL CHECK(
+        humidity_pct IS NULL OR (humidity_pct >= 0 AND humidity_pct <= 100)
+    ),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (field_id) REFERENCES fields(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_fields_farm ON fields(farm_id);
+CREATE INDEX IF NOT EXISTS idx_seasons_field ON seasons(field_id);
+CREATE INDEX IF NOT EXISTS idx_operations_season ON operations(season_id);
+CREATE INDEX IF NOT EXISTS idx_weather_field ON weather_observations(field_id);
+"""
+
+_TRIGGERS = """
+CREATE INDEX IF NOT EXISTS idx_soil_tests_field ON soil_tests(field_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_soil_ph_insert
+BEFORE INSERT ON soil_tests
+WHEN NEW.ph IS NOT NULL AND (NEW.ph < 0 OR NEW.ph > 14)
+BEGIN
+    SELECT RAISE(ABORT, 'soil pH must be between 0 and 14');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_soil_ph_update
+BEFORE UPDATE OF ph ON soil_tests
+WHEN NEW.ph IS NOT NULL AND (NEW.ph < 0 OR NEW.ph > 14)
+BEGIN
+    SELECT RAISE(ABORT, 'soil pH must be between 0 and 14');
+END;
+"""
+
 
 def _iso_date(value: Any, name: str) -> str:
     """Return an ISO date string (YYYY-MM-DD) or raise ValueError."""
@@ -77,8 +188,7 @@ class AgriculturalStore:
             Path(self.database_path).parent.mkdir(parents=True, exist_ok=True)
 
         self._connection = sqlite3.connect(
-            self.database_path,
-            check_same_thread=False,
+            self.database_path, check_same_thread=False
         )
         self._connection.row_factory = sqlite3.Row
         self._connection.execute("PRAGMA foreign_keys = ON")
@@ -97,124 +207,55 @@ class AgriculturalStore:
             self._connection.rollback()
         self.close()
 
+    def close(self) -> None:
+        self._connection.close()
+
+    # ---------------------------------------------------------------- helpers
     def _ensure_column(self, table: str, column: str, definition: str) -> None:
         """Add a column to an existing table without deleting stored data."""
         existing = {
             row["name"]
-            for row in self._connection.execute(
-                f"PRAGMA table_info({table})"
-            ).fetchall()
+            for row in self._connection.execute(f"PRAGMA table_info({table})")
         }
         if column not in existing:
             self._connection.execute(
                 f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
             )
 
+    def _insert(self, table: str, values: dict[str, Any]) -> int:
+        """Insert a record using internal table and column names."""
+        names = ", ".join(values)
+        marks = ", ".join("?" for _ in values)
+        cursor = self._connection.execute(
+            f"INSERT INTO {table} ({names}) VALUES ({marks})",
+            tuple(values.values()),
+        )
+        self._connection.commit()
+        return int(cursor.lastrowid)
+
+    def _list(
+        self, table: str, column: str | None = None, value: int | None = None
+    ) -> list[dict[str, Any]]:
+        """List rows, newest first, optionally filtered by one column."""
+        if value is None:
+            rows = self._connection.execute(
+                f"SELECT * FROM {table} ORDER BY id DESC"
+            )
+        else:
+            rows = self._connection.execute(
+                f"SELECT * FROM {table} WHERE {column} = ? ORDER BY id DESC",
+                (value,),
+            )
+        return [dict(row) for row in rows]
+
+    def _count(self, table: str) -> int:
+        return int(
+            self._connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        )
+
     def initialize(self) -> None:
         """Create tables and safely extend older database schemas."""
-        self._connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS farms (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                region TEXT NOT NULL,
-                owner_name TEXT,
-                village TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-            );
-
-            CREATE TABLE IF NOT EXISTS fields (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                farm_id INTEGER NOT NULL,
-                name TEXT NOT NULL,
-                area_ha REAL NOT NULL CHECK(area_ha > 0),
-                latitude REAL,
-                longitude REAL,
-                soil_type TEXT,
-                irrigation_type TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (farm_id)
-                    REFERENCES farms(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS seasons (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                field_id INTEGER NOT NULL,
-                crop_code TEXT NOT NULL,
-                season_name TEXT NOT NULL,
-                sowing_date TEXT,
-                harvest_date TEXT,
-                status TEXT NOT NULL DEFAULT 'planned',
-                notes TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (field_id)
-                    REFERENCES fields(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS soil_tests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                field_id INTEGER NOT NULL,
-                ph REAL,
-                salinity REAL,
-                nitrogen REAL,
-                phosphorus REAL,
-                potassium REAL,
-                test_date TEXT,
-                source TEXT,
-                FOREIGN KEY (field_id)
-                    REFERENCES fields(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS irrigation_records (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                field_id INTEGER NOT NULL,
-                water_m3 REAL NOT NULL CHECK(water_m3 >= 0),
-                irrigation_date TEXT,
-                method TEXT,
-                source TEXT,
-                FOREIGN KEY (field_id)
-                    REFERENCES fields(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS operations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                season_id INTEGER NOT NULL,
-                operation_type TEXT NOT NULL,
-                operation_date TEXT,
-                quantity REAL CHECK(quantity IS NULL OR quantity >= 0),
-                unit TEXT,
-                notes TEXT,
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (season_id)
-                    REFERENCES seasons(id) ON DELETE CASCADE
-            );
-
-            CREATE TABLE IF NOT EXISTS weather_observations (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                field_id INTEGER NOT NULL,
-                observed_on TEXT NOT NULL,
-                station TEXT,
-                tmin_c REAL,
-                tmax_c REAL,
-                rainfall_mm REAL CHECK(rainfall_mm IS NULL OR rainfall_mm >= 0),
-                wind_ms REAL CHECK(wind_ms IS NULL OR wind_ms >= 0),
-                humidity_pct REAL CHECK(
-                    humidity_pct IS NULL
-                    OR (humidity_pct >= 0 AND humidity_pct <= 100)
-                ),
-                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-                FOREIGN KEY (field_id)
-                    REFERENCES fields(id) ON DELETE CASCADE
-            );
-
-            CREATE INDEX IF NOT EXISTS idx_fields_farm ON fields(farm_id);
-            CREATE INDEX IF NOT EXISTS idx_seasons_field ON seasons(field_id);
-            CREATE INDEX IF NOT EXISTS idx_operations_season
-                ON operations(season_id);
-            CREATE INDEX IF NOT EXISTS idx_weather_field
-                ON weather_observations(field_id);
-            """
-        )
+        self._connection.executescript(_SCHEMA)
 
         # Additive migration: preserve all existing soil test records.
         self._ensure_column("soil_tests", "ec_ds_m", "REAL")
@@ -223,26 +264,7 @@ class AgriculturalStore:
         self._ensure_column("soil_tests", "laboratory_method", "TEXT")
 
         # Triggers also protect databases created by older versions.
-        self._connection.executescript(
-            """
-            CREATE INDEX IF NOT EXISTS idx_soil_tests_field
-                ON soil_tests(field_id);
-
-            CREATE TRIGGER IF NOT EXISTS trg_soil_ph_insert
-            BEFORE INSERT ON soil_tests
-            WHEN NEW.ph IS NOT NULL AND (NEW.ph < 0 OR NEW.ph > 14)
-            BEGIN
-                SELECT RAISE(ABORT, 'soil pH must be between 0 and 14');
-            END;
-
-            CREATE TRIGGER IF NOT EXISTS trg_soil_ph_update
-            BEFORE UPDATE OF ph ON soil_tests
-            WHEN NEW.ph IS NOT NULL AND (NEW.ph < 0 OR NEW.ph > 14)
-            BEGIN
-                SELECT RAISE(ABORT, 'soil pH must be between 0 and 14');
-            END;
-            """
-        )
+        self._connection.executescript(_TRIGGERS)
         self._connection.commit()
 
     # ------------------------------------------------------------------ farms
@@ -256,21 +278,18 @@ class AgriculturalStore:
         if not str(name).strip() or not str(region).strip():
             raise ValueError("Farm name and region are required")
 
-        cursor = self._connection.execute(
-            """
-            INSERT INTO farms (name, region, owner_name, village)
-            VALUES (?, ?, ?, ?)
-            """,
-            (name.strip(), region.strip(), owner_name, village),
+        return self._insert(
+            "farms",
+            {
+                "name": name.strip(),
+                "region": region.strip(),
+                "owner_name": owner_name,
+                "village": village,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
     def list_farms(self) -> list[dict[str, Any]]:
-        rows = self._connection.execute(
-            "SELECT * FROM farms ORDER BY id DESC"
-        ).fetchall()
-        return [dict(row) for row in rows]
+        return self._list("farms")
 
     # ----------------------------------------------------------------- fields
     def add_field(
@@ -294,38 +313,21 @@ class AgriculturalStore:
             latitude = _number(latitude, "Latitude", minimum=-90, maximum=90)
             longitude = _number(longitude, "Longitude", minimum=-180, maximum=180)
 
-        cursor = self._connection.execute(
-            """
-            INSERT INTO fields (
-                farm_id, name, area_ha, latitude, longitude,
-                soil_type, irrigation_type
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                farm_id,
-                name.strip(),
-                area,
-                latitude,
-                longitude,
-                soil_type,
-                irrigation_type,
-            ),
+        return self._insert(
+            "fields",
+            {
+                "farm_id": farm_id,
+                "name": name.strip(),
+                "area_ha": area,
+                "latitude": latitude,
+                "longitude": longitude,
+                "soil_type": soil_type,
+                "irrigation_type": irrigation_type,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
     def list_fields(self, farm_id: int | None = None) -> list[dict[str, Any]]:
-        if farm_id is None:
-            rows = self._connection.execute(
-                "SELECT * FROM fields ORDER BY id DESC"
-            ).fetchall()
-        else:
-            rows = self._connection.execute(
-                "SELECT * FROM fields WHERE farm_id = ? ORDER BY id DESC",
-                (farm_id,),
-            ).fetchall()
-        return [dict(row) for row in rows]
+        return self._list("fields", "farm_id", farm_id)
 
     # ---------------------------------------------------------------- seasons
     def add_season(
@@ -350,27 +352,23 @@ class AgriculturalStore:
         if harvest_date is not None:
             harvest_date = _iso_date(harvest_date, "harvest_date")
 
-        cursor = self._connection.execute(
-            """
-            INSERT INTO seasons (
-                field_id, crop_code, season_name,
-                sowing_date, harvest_date, status, notes
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                field_id,
-                crop_code.strip().lower(),
-                season_name.strip(),
-                sowing_date,
-                harvest_date,
-                status,
-                notes,
-            ),
+        return self._insert(
+            "seasons",
+            {
+                "field_id": field_id,
+                "crop_code": crop_code.strip().lower(),
+                "season_name": season_name.strip(),
+                "sowing_date": sowing_date,
+                "harvest_date": harvest_date,
+                "status": status,
+                "notes": notes,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
+    def list_seasons(self, field_id: int | None = None) -> list[dict[str, Any]]:
+        return self._list("seasons", "field_id", field_id)
+
+    # ------------------------------------------------------------- operations
     def add_operation(
         self,
         season_id: int,
@@ -388,25 +386,17 @@ class AgriculturalStore:
         if operation_date is not None:
             operation_date = _iso_date(operation_date, "operation_date")
 
-        cursor = self._connection.execute(
-            """
-            INSERT INTO operations (
-                season_id, operation_type, operation_date,
-                quantity, unit, notes
-            )
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                season_id,
-                operation_type.strip().lower(),
-                operation_date,
-                quantity,
-                unit,
-                notes,
-            ),
+        return self._insert(
+            "operations",
+            {
+                "season_id": season_id,
+                "operation_type": operation_type.strip().lower(),
+                "operation_date": operation_date,
+                "quantity": quantity,
+                "unit": unit,
+                "notes": notes,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
     # ------------------------------------------------------------- irrigation
     def add_irrigation_record(
@@ -422,33 +412,21 @@ class AgriculturalStore:
         if irrigation_date is not None:
             irrigation_date = _iso_date(irrigation_date, "irrigation_date")
 
-        cursor = self._connection.execute(
-            """
-            INSERT INTO irrigation_records
-                (field_id, water_m3, irrigation_date, method, source)
-            VALUES (?, ?, ?, ?, ?)
-            """,
-            (field_id, water, irrigation_date, method, source),
+        return self._insert(
+            "irrigation_records",
+            {
+                "field_id": field_id,
+                "water_m3": water,
+                "irrigation_date": irrigation_date,
+                "method": method,
+                "source": source,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
     def list_irrigation_records(
         self, field_id: int | None = None
     ) -> list[dict[str, Any]]:
-        if field_id is None:
-            rows = self._connection.execute(
-                "SELECT * FROM irrigation_records ORDER BY id DESC"
-            ).fetchall()
-        else:
-            rows = self._connection.execute(
-                """
-                SELECT * FROM irrigation_records
-                WHERE field_id = ? ORDER BY id DESC
-                """,
-                (field_id,),
-            ).fetchall()
-        return [dict(row) for row in rows]
+        return self._list("irrigation_records", "field_id", field_id)
 
     # ------------------------------------------------------------------- soil
     def add_soil_test(
@@ -491,9 +469,7 @@ class AgriculturalStore:
         if test_date is not None:
             test_date = _iso_date(test_date, "test_date")
 
-        measurements = {
-            key: value for key, value in measurements.items() if value is not None
-        }
+        measurements = {k: v for k, v in measurements.items() if v is not None}
         unknown = set(measurements) - set(_SOIL_FIELDS)
         if unknown:
             raise ValueError(f"Unknown soil fields: {sorted(unknown)}")
@@ -516,26 +492,10 @@ class AgriculturalStore:
         columns["field_id"] = field_id
         columns["test_date"] = test_date
 
-        names = ", ".join(columns)
-        marks = ", ".join("?" for _ in columns)
-        cursor = self._connection.execute(
-            f"INSERT INTO soil_tests ({names}) VALUES ({marks})",
-            tuple(columns.values()),
-        )
-        self._connection.commit()
-        return int(cursor.lastrowid)
+        return self._insert("soil_tests", columns)
 
     def list_soil_tests(self, field_id: int | None = None) -> list[dict[str, Any]]:
-        if field_id is None:
-            rows = self._connection.execute(
-                "SELECT * FROM soil_tests ORDER BY id DESC"
-            ).fetchall()
-        else:
-            rows = self._connection.execute(
-                "SELECT * FROM soil_tests WHERE field_id = ? ORDER BY id DESC",
-                (field_id,),
-            ).fetchall()
-        return [dict(row) for row in rows]
+        return self._list("soil_tests", "field_id", field_id)
 
     # ---------------------------------------------------------------- weather
     def add_weather_observation(
@@ -563,48 +523,33 @@ class AgriculturalStore:
         if wind_ms is not None:
             wind_ms = _number(wind_ms, "wind_ms", minimum=0)
         if humidity_pct is not None:
-            humidity_pct = _number(humidity_pct, "humidity_pct", minimum=0, maximum=100)
-
-        cursor = self._connection.execute(
-            """
-            INSERT INTO weather_observations (
-                field_id, observed_on, station, tmin_c, tmax_c,
-                rainfall_mm, wind_ms, humidity_pct
+            humidity_pct = _number(
+                humidity_pct, "humidity_pct", minimum=0, maximum=100
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                field_id,
-                observed_on,
-                station,
-                tmin_c,
-                tmax_c,
-                rainfall_mm,
-                wind_ms,
-                humidity_pct,
-            ),
+
+        return self._insert(
+            "weather_observations",
+            {
+                "field_id": field_id,
+                "observed_on": observed_on,
+                "station": station,
+                "tmin_c": tmin_c,
+                "tmax_c": tmax_c,
+                "rainfall_mm": rainfall_mm,
+                "wind_ms": wind_ms,
+                "humidity_pct": humidity_pct,
+            },
         )
-        self._connection.commit()
-        return int(cursor.lastrowid)
 
     # ---------------------------------------------------------------- summary
-    def _count(self, table: str) -> int:
-        return int(
-            self._connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        )
-
     def get_dashboard_summary(self) -> dict[str, Any]:
         area = self._connection.execute(
             "SELECT COALESCE(SUM(area_ha), 0) FROM fields"
         ).fetchone()[0]
 
-        irrigation = self._connection.execute(
-            """
-            SELECT COUNT(*) AS records,
-                   COALESCE(SUM(water_m3), 0) AS water
-            FROM irrigation_records
-            """
-        ).fetchone()
+        water = self._connection.execute(
+            "SELECT COALESCE(SUM(water_m3), 0) FROM irrigation_records"
+        ).fetchone()[0]
 
         return {
             "farms": self._count("farms"),
@@ -614,9 +559,6 @@ class AgriculturalStore:
             "operations": self._count("operations"),
             "soil_tests": self._count("soil_tests"),
             "weather_observations": self._count("weather_observations"),
-            "irrigation_records": irrigation["records"],
-            "water_m3": round(irrigation["water"], 2),
+            "irrigation_records": self._count("irrigation_records"),
+            "water_m3": round(water, 2),
         }
-
-    def close(self) -> None:
-        self._connection.close()
