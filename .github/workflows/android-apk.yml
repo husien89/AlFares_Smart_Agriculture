@@ -1,68 +1,244 @@
-name: Build Android APK
+"""Al-Fares Smart Agriculture API."""
 
-on:
-  push:
-    branches:
-      - main
-      - 'copilot/android-flutter-*'
-  workflow_dispatch:
+from __future__ import annotations
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+import base64
+import datetime
+import io
+import json
+import os
+import sqlite3
+import textwrap
+import uuid
+from collections.abc import Generator
+from typing import Annotated, Literal
 
-    steps:
-      - uses: actions/checkout@v4
+import httpx
+import qrcode
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from PIL import Image
+from pydantic import BaseModel, Field
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen import canvas
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
+from al_fares_agri.database import AgriculturalStore
 
-      - uses: subosito/flutter-action@v2
-        with:
-          channel: stable
+API_VERSION = "0.6.0"
+DATABASE_PATH = os.getenv("ALFARES_DATABASE_PATH", "data/alfaris.db")
+GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+PUBLIC_URL = os.getenv("RENDER_EXTERNAL_URL", "http://localhost:8000")
+REPORTS_FOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reports")
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
 
-      - name: Create android folder if missing
-        run: |
-          if [ ! -d android ]; then
-            flutter create . --platforms=android
-          fi
+os.makedirs(REPORTS_FOLDER, exist_ok=True)
 
-      - name: Add Android permissions
-        run: |
-          M=android/app/src/main/AndroidManifest.xml
-          for P in INTERNET CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
-            grep -q "android.permission.$P\"" $M || sed -i "/<application/i \    <uses-permission android:name=\"android.permission.$P\"/>" $M
-          done
+PROMPT = (
+    "You are a plant pathologist. Examine the photo and reply in English with JSON only: "
+    '{"disease_name": str, "confidence": number 0-1, "recommendation": str, '
+    '"severity": "Low"|"Medium"|"High"}. If the plant is healthy use "Healthy". '
+    'If it is not a plant or is unclear use "Unknown" with low confidence.'
+)
 
-      - name: Disable release lint
-        run: |
-          if [ -f android/build.gradle.kts ]; then
-            cat >> android/build.gradle.kts <<'EOF'
 
-          subprojects {
-              tasks.configureEach {
-                  if (name.startsWith("lintVital")) enabled = false
-              }
-          }
-          EOF
-          else
-            cat >> android/build.gradle <<'EOF'
+class FarmCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    region: str = Field(min_length=1, max_length=120)
+    owner_name: str | None = None
+    village: str | None = None
 
-          subprojects {
-              tasks.configureEach { task ->
-                  if (task.name.startsWith("lintVital")) task.enabled = false
-              }
-          }
-          EOF
-          fi
 
-      - run: flutter pub get
+class FieldCreate(BaseModel):
+    farm_id: int = Field(gt=0)
+    name: str = Field(min_length=1, max_length=200)
+    area_ha: float = Field(gt=0)
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
+    soil_type: str | None = None
+    irrigation_type: str | None = None
 
-      - run: flutter build apk --release
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app-release
-          path: build/app/outputs/flutter-apk/app-release.apk
+class SeasonCreate(BaseModel):
+    field_id: int = Field(gt=0)
+    crop_code: str = Field(min_length=1, max_length=40)
+    season_name: str = Field(min_length=1, max_length=120)
+    sowing_date: str | None = None
+    harvest_date: str | None = None
+    status: str = "planned"
+    notes: str | None = None
+
+
+class Diagnosis(BaseModel):
+    disease_name: str
+    confidence: float = Field(ge=0, le=1)
+    recommendation: str
+    severity: Literal["Low", "Medium", "High"]
+
+
+def analyze_image(jpeg: bytes) -> Diagnosis:
+    if not GEMINI_API_KEY:
+        raise HTTPException(503, "GEMINI_API_KEY is not set")
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/"
+        f"models/{GEMINI_MODEL}:generateContent"
+    )
+    image = {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}
+    body = {
+        "contents": [{"parts": [{"text": PROMPT}, {"inline_data": image}]}],
+        "generationConfig": {"responseMimeType": "application/json"},
+    }
+    try:
+        response = httpx.post(
+            url, json=body, headers={"x-goog-api-key": GEMINI_API_KEY}, timeout=60
+        )
+        response.raise_for_status()
+        parts = response.json()["candidates"][0]["content"]["parts"]
+        text = "".join(part.get("text", "") for part in parts)
+        return Diagnosis(**json.loads(text))
+    except httpx.HTTPStatusError as exc:
+        raise HTTPException(502, f"AI service error {exc.response.status_code}") from exc
+    except (httpx.HTTPError, KeyError, IndexError, TypeError, ValueError) as exc:
+        raise HTTPException(502, "AI service failed") from exc
+
+
+def create_report(report_id: str, result: Diagnosis, image: Image.Image, date: str) -> None:
+    path = os.path.join(REPORTS_FOLDER, f"report_{report_id}.pdf")
+    pdf = canvas.Canvas(path, pagesize=A4)
+    width, height = A4
+
+    pdf.setFont("Helvetica-Bold", 22)
+    pdf.drawString(50, height - 60, "Al-Fares Smart Agri Report")
+
+    lines = [
+        f"Date: {date}",
+        f"Disease: {result.disease_name}",
+        f"Confidence: {result.confidence:.0%}",
+        f"Severity: {result.severity}",
+        *textwrap.wrap(f"Recommendation: {result.recommendation}", 80),
+        "AI estimate only. Confirm with an agricultural specialist.",
+    ]
+    pdf.setFont("Helvetica", 11)
+    y = height - 100
+    for line in lines:
+        if y < 260:
+            pdf.showPage()
+            pdf.setFont("Helvetica", 11)
+            y = height - 60
+        pdf.drawString(50, y, line)
+        y -= 18
+
+    pdf.drawImage(ImageReader(image), 50, 60, 200, 150, preserveAspectRatio=True)
+    qr = qrcode.make(f"{PUBLIC_URL}/reports/report_{report_id}.pdf")
+    pdf.drawImage(ImageReader(qr.get_image()), width - 200, 60, 150, 150)
+    pdf.save()
+
+
+app = FastAPI(title="Al-Fares Smart Agriculture", version=API_VERSION)
+
+
+def get_store() -> Generator[AgriculturalStore, None, None]:
+    with AgriculturalStore(DATABASE_PATH) as store:
+        yield store
+
+
+StoreDependency = Annotated[AgriculturalStore, Depends(get_store)]
+
+
+def map_store_error(exc: Exception, missing: str) -> HTTPException:
+    if isinstance(exc, ValueError):
+        return HTTPException(422, str(exc))
+    if "foreign key" in str(exc).lower():
+        return HTTPException(404, missing)
+    return HTTPException(409, str(exc))
+
+
+@app.get("/")
+def root() -> dict[str, str]:
+    return {"name": "Al-Fares Smart Agriculture", "version": API_VERSION, "docs": "/docs"}
+
+
+@app.get("/health")
+def health() -> dict[str, str]:
+    return {"status": "ok"}
+
+
+@app.get("/api/v1/dashboard")
+def dashboard(store: StoreDependency) -> dict:
+    return store.get_dashboard_summary()
+
+
+@app.get("/api/v1/farms")
+def list_farms(store: StoreDependency) -> list[dict]:
+    return store.list_farms()
+
+
+@app.post("/api/v1/farms", status_code=201)
+def create_farm(payload: FarmCreate, store: StoreDependency) -> dict[str, int]:
+    try:
+        return {"id": store.add_farm(**payload.model_dump())}
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise map_store_error(exc, "Farm not found") from exc
+
+
+@app.get("/api/v1/fields")
+def list_fields(store: StoreDependency) -> list[dict]:
+    return store.list_fields()
+
+
+@app.post("/api/v1/fields", status_code=201)
+def create_field(payload: FieldCreate, store: StoreDependency) -> dict[str, int]:
+    try:
+        return {"id": store.add_field(**payload.model_dump())}
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise map_store_error(exc, "Farm not found") from exc
+
+
+@app.get("/api/v1/seasons")
+def list_seasons(store: StoreDependency) -> list[dict]:
+    return store.list_seasons()
+
+
+@app.post("/api/v1/seasons", status_code=201)
+def create_season(payload: SeasonCreate, store: StoreDependency) -> dict[str, int]:
+    try:
+        return {"id": store.add_season(**payload.model_dump())}
+    except (ValueError, sqlite3.IntegrityError) as exc:
+        raise map_store_error(exc, "Field not found") from exc
+
+
+@app.post("/api/v1/diagnose")
+def diagnose_plant(file: UploadFile = File(...)) -> dict:
+    contents = file.file.read(MAX_IMAGE_BYTES + 1)
+    if len(contents) > MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Image is too large")
+    try:
+        image = Image.open(io.BytesIO(contents)).convert("RGB")
+    except Exception as exc:
+        raise HTTPException(422, "Invalid image") from exc
+
+    image.thumbnail((1600, 1600))
+    buffer = io.BytesIO()
+    image.save(buffer, "JPEG", quality=85)
+
+    result = analyze_image(buffer.getvalue())
+    report_id = uuid.uuid4().hex
+    date = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    create_report(report_id, result, image, date)
+
+    pdf_url = f"/reports/report_{report_id}.pdf"
+    return {
+        "status": "success",
+        "data": {**result.model_dump(), "date": date, "image_id": report_id},
+        "pdf_url": pdf_url,
+        "qr_link": f"{PUBLIC_URL}{pdf_url}",
+    }
+
+
+@app.get("/reports/{name}")
+def get_report(name: str) -> FileResponse:
+    path = os.path.join(REPORTS_FOLDER, os.path.basename(name))
+    if not os.path.isfile(path):
+        raise HTTPException(404, "Report not found")
+    return FileResponse(path, media_type="application/pdf")
