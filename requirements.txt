@@ -5,3 +5,5 @@ python-multipart
 pillow>=10.0.0
 httpx
 pytest
+qrcode
+reportlab
