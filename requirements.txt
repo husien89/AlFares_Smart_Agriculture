@@ -1,8 +1,7 @@
-opencv-python-headless>=4.8.0
-reportlab>=4.0.0
-qrcode[pil]>=7.4.0
-pillow>=10.0.0httpx
+fastapi
+uvicorn
+pydantic
 python-multipart
-reportlab
-arabic-reshaper
-python-bidi
+pillow>=10.0.0
+httpx
+pytest
