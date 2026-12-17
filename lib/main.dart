@@ -1,29 +1,72 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:flutter_localizations/flutter_localizations.dart';
-import 'home_page.dart';
+import 'package:http/http.dart' as http;
 
-void main() => runApp(const ProviderScope(child: AlFaresApp()));
+const String apiUrl = 'https://YOUR-SERVER-URL';
 
-class AlFaresApp extends StatelessWidget {
-  const AlFaresApp({super.key});
+void main() => runApp(const AlfaresApp());
+
+class AlfaresApp extends StatelessWidget {
+  const AlfaresApp({super.key});
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'الفارس للزراعة الذكية',
-      debugShowCheckedModeBanner: false,
-      locale: const Locale('ar'),
-      supportedLocales: const [Locale('ar')],
-      localizationsDelegates: const [
-        GlobalMaterialLocalizations.delegate,
-        GlobalWidgetsLocalizations.delegate,
-        GlobalCupertinoLocalizations.delegate,
-      ],
+      title: 'Al Fares Agri',
       theme: ThemeData(
         colorSchemeSeed: Colors.green,
         useMaterial3: true,
       ),
       home: const HomePage(),
+    );
+  }
+}
+
+class HomePage extends StatefulWidget {
+  const HomePage({super.key});
+
+  @override
+  State<HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<HomePage> {
+  String status = 'Not checked';
+  bool loading = false;
+
+  Future<void> checkApi() async {
+    setState(() => loading = true);
+    try {
+      final r = await http
+          .get(Uri.parse('$apiUrl/health'))
+          .timeout(const Duration(seconds: 15));
+      final data = jsonDecode(r.body);
+      status = 'OK: $data';
+    } catch (e) {
+      status = 'Error: $e';
+    }
+    if (mounted) setState(() => loading = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Al Fares Smart Agriculture')),
+      body: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(status, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              FilledButton(
+                onPressed: loading ? null : checkApi,
+                child: Text(loading ? 'Loading...' : 'Check API'),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
