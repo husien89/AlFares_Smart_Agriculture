@@ -29,6 +29,13 @@ jobs:
             flutter create . --platforms=android
           fi
 
+      - name: Add Android permissions
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          for P in INTERNET CAMERA ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+            grep -q "android.permission.$P\"" $M || sed -i "/<application/i \    <uses-permission android:name=\"android.permission.$P\"/>" $M
+          done
+
       - name: Disable release lint
         run: |
           if [ -f android/build.gradle.kts ]; then
