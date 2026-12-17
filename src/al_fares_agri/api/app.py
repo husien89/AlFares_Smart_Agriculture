@@ -299,3 +299,15 @@ async def diagnose_plant(file: UploadFile = File(...)):
         return result
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Diagnosis failed: {str(e)}")
+
+from al_fares_agri.api import data_loader
+
+
+@app.get("/api/v1/reference")
+def reference() -> dict:
+    return {
+        "regions": data_loader.get_regions(),
+        "crops": data_loader.get_crops(),
+        "soils": data_loader.get_soil_profiles(),
+        "diseases": data_loader.get_diseases(),
+    }
