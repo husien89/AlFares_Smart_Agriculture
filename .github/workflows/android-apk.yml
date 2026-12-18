@@ -1,92 +1,48 @@
-name: Android APK
+name: Build Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-
-      - name: Find Flutter project
-        id: find
-        run: |
-          P=$(find . -name pubspec.yaml -not -path "*/.*" -not -path "*/build/*" | head -n 1)
-          if [ -z "$P" ]; then
-            echo "::error::pubspec.yaml not found in repository"
-            exit 1
-          fi
-          D=$(dirname "$P")
-          echo "Flutter project: $D"
-          echo "dir=$D" >> "$GITHUB_OUTPUT"
 
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
-          cache: true
 
-      - name: Generate Android folder if missing
-        working-directory: ${{ steps.find.outputs.dir }}
+      - name: Generate Android project
+        run: flutter create --platforms=android --project-name alfares_agri .
+
+      - name: Patch AndroidManifest
         run: |
-          if [ ! -d android ]; then
-            flutter create --platforms=android --project-name alfares_agri .
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
           fi
+          sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
+          cat "$MANIFEST"
 
-      - name: Disable lint in Android project
-        working-directory: ${{ steps.find.outputs.dir }}
-        run: |
-          if [ -f android/app/build.gradle.kts ]; then
-            cat >> android/app/build.gradle.kts <<'EOF'
-
-          android {
-              lint {
-                  checkReleaseBuilds = false
-                  abortOnError = false
-              }
-          }
-          EOF
-          elif [ -f android/app/build.gradle ]; then
-            cat >> android/app/build.gradle <<'EOF'
-
-          android {
-              lint {
-                  checkReleaseBuilds false
-                  abortOnError false
-              }
-          }
-          EOF
-          fi
-
-      - name: Gradle memory
-        working-directory: ${{ steps.find.outputs.dir }}
-        run: |
-          echo "" >> android/gradle.properties
-          echo "org.gradle.jvmargs=-Xmx3g" >> android/gradle.properties
-
-      - name: Get packages
-        working-directory: ${{ steps.find.outputs.dir }}
+      - name: Install dependencies
         run: flutter pub get
 
       - name: Build APK
-        working-directory: ${{ steps.find.outputs.dir }}
         run: flutter build apk --release
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: alfares-apk
-          path: ${{ steps.find.outputs.dir }}/build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
+          name: alfares-agri-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
