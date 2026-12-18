@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-const String apiUrl = 'https://YOUR-SERVER-URL';
+const String apiUrl = 'http://192.168.10.24:8000';
 
 void main() => runApp(const AlfaresApp());
 
@@ -34,17 +34,32 @@ class _HomePageState extends State<HomePage> {
   bool loading = false;
 
   Future<void> checkApi() async {
-    setState(() => loading = true);
+    setState(() {
+      loading = true;
+      status = 'Checking...';
+    });
+
+    String result;
     try {
       final r = await http
           .get(Uri.parse('$apiUrl/health'))
           .timeout(const Duration(seconds: 15));
-      final data = jsonDecode(r.body);
-      status = 'OK: $data';
+
+      if (r.statusCode == 200) {
+        final data = jsonDecode(r.body);
+        result = 'OK: $data';
+      } else {
+        result = 'Server error: ${r.statusCode}';
+      }
     } catch (e) {
-      status = 'Error: $e';
+      result = 'Error: $e';
     }
-    if (mounted) setState(() => loading = false);
+
+    if (!mounted) return;
+    setState(() {
+      status = result;
+      loading = false;
+    });
   }
 
   @override
