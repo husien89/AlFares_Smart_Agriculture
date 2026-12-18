@@ -1,3 +1,4 @@
+```yaml
 name: Build Android APK
 
 on:
@@ -12,37 +13,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - name: Set up JDK
+        uses: actions/setup-java@v2
         with:
-          distribution: temurin
-          java-version: '17'
-
-      - name: Setup Flutter
-        uses: subosito/flutter-action@v2
-        with:
-          channel: stable
-
-      - name: Generate Android project
-        run: flutter create --platforms=android --project-name alfares_agri .
-
-      - name: Patch AndroidManifest
-        run: |
-          MANIFEST=android/app/src/main/AndroidManifest.xml
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
-          fi
-          sed -i 's|<application|<application android:usesCleartextTraffic="true"|' "$MANIFEST"
-          cat "$MANIFEST"
-
-      - name: Install dependencies
-        run: flutter pub get
+          java-version: '11'
 
       - name: Build APK
-        run: flutter build apk --release
+        run: ./gradlew assembleDebug
 
       - name: Upload APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v2
         with:
-          name: alfares-agri-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: android-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+```
+
+- This YAML defines a GitHub Actions workflow for building an Android APK.
+- It triggers on pushes to the `main` branch and can also be manually triggered.
+- It uses the latest Ubuntu runner and sets up JDK 11.
+- The APK is built using Gradle and uploaded as an artifact.
+- Ensure that your project has a `gradlew` script and is configured correctly for building.
