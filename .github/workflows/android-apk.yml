@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -38,23 +38,43 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Disable Gradle lint
-        run: |
-          mkdir -p ~/.gradle/init.d
-          cat > ~/.gradle/init.d/nolint.gradle <<'EOF'
-          allprojects {
-            tasks.matching { it.name.toLowerCase().contains('lint') }.configureEach { t ->
-              t.enabled = false
-            }
-          }
-          EOF
-
       - name: Generate Android folder if missing
         working-directory: ${{ steps.find.outputs.dir }}
         run: |
           if [ ! -d android ]; then
             flutter create --platforms=android --project-name alfares_agri .
           fi
+
+      - name: Disable lint in Android project
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          if [ -f android/app/build.gradle.kts ]; then
+            cat >> android/app/build.gradle.kts <<'EOF'
+
+          android {
+              lint {
+                  checkReleaseBuilds = false
+                  abortOnError = false
+              }
+          }
+          EOF
+          elif [ -f android/app/build.gradle ]; then
+            cat >> android/app/build.gradle <<'EOF'
+
+          android {
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
+              }
+          }
+          EOF
+          fi
+
+      - name: Gradle memory
+        working-directory: ${{ steps.find.outputs.dir }}
+        run: |
+          echo "" >> android/gradle.properties
+          echo "org.gradle.jvmargs=-Xmx3g" >> android/gradle.properties
 
       - name: Get packages
         working-directory: ${{ steps.find.outputs.dir }}
