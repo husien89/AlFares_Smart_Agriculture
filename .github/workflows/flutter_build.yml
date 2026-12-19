@@ -1,0 +1,61 @@
+name: Flutter Android build
+
+on:
+  push:
+    branches: [staging]
+    paths:
+      - "src/ai_fares_agri/**"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/ai_fares_agri/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/ai_fares_agri
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.47.0"
+          channel: stable
+          cache: true
+
+      - name: Generate Android platform files
+        run: flutter create --platforms=android --org com.alfares.agri .
+
+      - name: Configure Android permissions and minimum SDK
+        run: python3 tool/prepare_android.py
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        run: flutter analyze
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: alfares-agri-release-apk
+          path: src/ai_fares_agri/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
