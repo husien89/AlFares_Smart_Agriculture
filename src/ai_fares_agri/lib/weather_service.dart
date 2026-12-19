@@ -30,7 +30,9 @@ class WeatherService {
       'forecast_days': '7',
     });
     final r = await http.get(uri).timeout(const Duration(seconds: 15));
-    if (r.statusCode != 200) throw 'تعذر جلب الطقس (${r.statusCode})';
+    if (r.statusCode != 200) {
+      throw Exception('تعذر جلب الطقس (${r.statusCode})');
+    }
     final j = jsonDecode(r.body) as Map<String, dynamic>;
     final c = j['current'];
     final d = j['daily'];

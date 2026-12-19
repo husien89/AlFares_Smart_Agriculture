@@ -27,5 +27,7 @@ class PhotoService {
     return files;
   }
 
-  static Future<void> delete(File f) => f.delete();
+  static Future<void> delete(File f) async {
+    await f.delete();
+  }
 }

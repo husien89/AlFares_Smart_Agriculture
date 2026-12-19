@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "dart-sentinel": {
+      "type": "stdio",
+      "command": "dart_sentinel",
+      "args": ["--mcp"]
+    }
+  }
+}

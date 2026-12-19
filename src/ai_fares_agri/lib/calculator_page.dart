@@ -8,15 +8,22 @@ class CalculatorPage extends StatefulWidget {
 }
 
 class _CalculatorPageState extends State<CalculatorPage> {
-  final c = List.generate(8, (_) => TextEditingController());
+  final _controllers = List.generate(8, (_) => TextEditingController());
   String result = '';
 
-  double v(int i) => double.tryParse(c[i].text) ?? 0;
+  double _value(int i) => double.tryParse(_controllers[i].text) ?? 0;
+  @override
+  void dispose() {
+    for (final controller in _controllers) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
 
   Widget field(int i, String label) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: TextField(
-          controller: c[i],
+          controller: _controllers[i],
           keyboardType: TextInputType.number,
           decoration: InputDecoration(
               labelText: label, border: const OutlineInputBorder()),
@@ -24,18 +31,37 @@ class _CalculatorPageState extends State<CalculatorPage> {
       );
 
   void calc() {
-    final area = v(0);
-    if (v(3) <= 0 || v(4) <= 0 || v(7) <= 0) {
+    final area = _value(0);
+    final germination = _value(3);
+    final purity = _value(4);
+    final nutrient = _value(7);
+    if (!_controllers.every(
+          (controller) =>
+              double.tryParse(controller.text)?.isFinite ?? true,
+        ) ||
+        area <= 0 ||
+        _value(1) <= 0 ||
+        _value(2) <= 0 ||
+        _value(5) < 0 ||
+        _value(6) < 0 ||
+        germination <= 0 ||
+        germination > 100 ||
+        purity <= 0 ||
+        purity > 100 ||
+        nutrient <= 0 ||
+        nutrient > 100) {
       setState(() => result = 'أدخل قيماً صحيحة');
       return;
     }
     final seed = Calc.seedKgPerHa(
-        plantsPerM2: v(1),
-        thousandSeedWeightG: v(2),
-        germinationPct: v(3),
-        purityPct: v(4));
+        plantsPerM2: _value(1),
+        thousandSeedWeightG: _value(2),
+        germinationPct: germination,
+        purityPct: purity);
     final fert = Calc.fertilizerKgPerHa(
-        needKgPerHa: v(5), soilSuppliedKgPerHa: v(6), nutrientPct: v(7));
+        needKgPerHa: _value(5),
+        soilSuppliedKgPerHa: _value(6),
+        nutrientPct: nutrient);
     setState(() => result =
         'البذار: ${seed.toStringAsFixed(1)} كغ/هكتار '
         '(الإجمالي ${(seed * area).toStringAsFixed(1)} كغ)\n'

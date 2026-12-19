@@ -1,0 +1,44 @@
+name: alfares_agri
+description: AlFares Smart Agriculture
+publish_to: none
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+  flutter: ">=3.47.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  flutter_riverpod: 3.5.0
+  drift: 2.36.0
+  drift_sqflite: 2.0.1
+  sqflite: 2.4.8
+  flutter_map: 8.4.0
+  latlong2: 0.10.1
+  geolocator: 14.2.0
+  flutter_litert: 4.5.0
+  flutter_reactive_ble: 5.6.0
+  http: 1.7.0
+  firebase_core: 5.3.0
+  firebase_messaging: 17.2.0
+  permission_handler: 13.1.1
+  pdf: 3.14.0
+  printing: 6.0.0
+
+  image_picker: 1.2.4
+  mobile_scanner: 7.5.1
+  path: 1.9.1
+  path_provider: 2.1.7
+  shared_preferences: 2.5.6
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: 6.0.0
+
+flutter:
+  uses-material-design: true

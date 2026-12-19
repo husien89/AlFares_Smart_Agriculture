@@ -24,11 +24,8 @@ class DiagnosisService {
     final res = await http.Response.fromStream(streamed);
     final body = utf8.decode(res.bodyBytes);
     if (res.statusCode != 200) {
-      String msg = 'خطأ ${res.statusCode}';
-      try {
-        msg = jsonDecode(body)['detail'].toString();
-      } catch (_) {}
-      throw msg;
+      final message = _errorMessage(body, res.statusCode);
+      throw http.ClientException(message);
     }
     final j = jsonDecode(body);
     return DiagnosisResult(
@@ -39,5 +36,17 @@ class DiagnosisService {
               (r['confidence'] as num).toDouble()),
       ],
     );
+  }
+
+  static String _errorMessage(String body, int statusCode) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic> && decoded['detail'] != null) {
+        return decoded['detail'].toString();
+      }
+    } on FormatException {
+      return 'خطأ $statusCode';
+    }
+    return 'خطأ $statusCode';
   }
 }

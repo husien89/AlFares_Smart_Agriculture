@@ -23,10 +23,12 @@ class _QrPageState extends State<QrPage> {
 
   Future<void> onDetect(BarcodeCapture capture) async {
     if (handling) return;
-    final value = capture.barcodes.firstOrNull?.rawValue;
+    final value =
+        capture.barcodes.isEmpty ? null : capture.barcodes.first.rawValue;
     if (value == null || value.isEmpty) return;
     handling = true;
-    HapticFeedback.mediumImpact();
+    await HapticFeedback.mediumImpact();
+    if (!mounted) return;
     if (!history.contains(value)) setState(() => history.insert(0, value));
     await showModalBottomSheet(
       context: context,
@@ -48,7 +50,7 @@ class _QrPageState extends State<QrPage> {
         ]),
       ),
     );
-    handling = false;
+    if (mounted) handling = false;
   }
 
   @override

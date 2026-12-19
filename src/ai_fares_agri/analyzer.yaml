@@ -1,0 +1,57 @@
+exclude:
+  - "**/*.g.dart"
+  - "**/*.mocks.dart"
+
+rules:
+  dead-files: warning
+  dead-exports: warning
+  banned-imports: error
+  layer-dependency: error
+  import-cycles: error
+  complexity: warning
+  build-complexity: warning
+  dispose-check: warning
+  async-safety: warning
+  empty-catch: warning
+  dead-todos: info
+  generic-naming: info
+  redundant-comments: info
+  verbose-logging: info
+
+architecture:
+  layers:
+    presentation:
+      paths:
+        - "lib/main.dart"
+        - "lib/home_page.dart"
+        - "lib/*_page.dart"
+      can_depend_on: ["services", "domain", "core"]
+    services:
+      paths: ["lib/*_service.dart"]
+      can_depend_on: ["domain", "core"]
+    domain:
+      paths: ["lib/calculator.dart"]
+      can_depend_on: []
+    core:
+      paths: ["lib/config.dart"]
+      can_depend_on: []
+
+metrics:
+  cyclomatic_complexity:
+    warning: 12
+    error: 20
+  lines_per_file:
+    warning: 350
+    error: 600
+  lines_per_method:
+    warning: 50
+    error: 80
+  max_parameters:
+    warning: 5
+    error: 8
+  max_nesting:
+    warning: 4
+    error: 6
+  build_method_branches:
+    warning: 4
+    error: 8

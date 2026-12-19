@@ -3,17 +3,17 @@ import 'package:geolocator/geolocator.dart';
 class LocationService {
   static Future<Position> current() async {
     if (!await Geolocator.isLocationServiceEnabled()) {
-      throw 'خدمة الموقع (GPS) مغلقة، فعّلها من الإعدادات';
+      throw Exception('خدمة الموقع (GPS) مغلقة، فعّلها من الإعدادات');
     }
     var perm = await Geolocator.checkPermission();
     if (perm == LocationPermission.denied) {
       perm = await Geolocator.requestPermission();
     }
     if (perm == LocationPermission.denied) {
-      throw 'تم رفض إذن الموقع';
+      throw Exception('تم رفض إذن الموقع');
     }
     if (perm == LocationPermission.deniedForever) {
-      throw 'الإذن مرفوض نهائياً، فعّله من إعدادات التطبيق';
+      throw Exception('الإذن مرفوض نهائياً، فعّله من إعدادات التطبيق');
     }
     return Geolocator.getCurrentPosition(
       locationSettings:
