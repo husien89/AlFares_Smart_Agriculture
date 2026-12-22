@@ -17,6 +17,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
 
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
@@ -26,14 +27,17 @@ jobs:
 
       - name: Find Flutter project
         run: |
-          PUBSPEC=$(find . -name pubspec.yaml -not -path '*/.*' | head -n 1)
+          PUBSPEC=$(find . -maxdepth 3 -name pubspec.yaml -not -path '*/.*' | sort | head -n 1)
           if [ -z "$PUBSPEC" ]; then
             echo "No pubspec.yaml found in repo"
             exit 1
           fi
-          echo "APP_DIR=$(dirname "$PUBSPEC")" >> "$GITHUB_ENV"
+          APP_DIR=$(dirname "$PUBSPEC")
+          echo "Found Flutter project at: $APP_DIR"
+          echo "APP_DIR=$APP_DIR" >> "$GITHUB_ENV"
 
       - name: Generate Android platform files
+        if: ${{ !hashFiles(format('{0}/android', env.APP_DIR)) }}
         working-directory: ${{ env.APP_DIR }}
         run: flutter create --platforms=android --org com.alfares.agri .
 
@@ -50,3 +54,4 @@ jobs:
         with:
           name: android-apk
           path: ${{ env.APP_DIR }}/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error
