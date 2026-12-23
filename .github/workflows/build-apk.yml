@@ -7,20 +7,30 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
-          cache: gradle
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
           cache: true
-      - name: Disable release lint
+      - name: Prepare Android project
         run: |
-          FILE=android/app/build.gradle.kts
-          if ! grep -q checkReleaseBuilds "$FILE"; then
-            printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> "$FILE"
+          if [ ! -f pubspec.yaml ] || [ ! -f lib/main.dart ]; then
+            echo "pubspec.yaml or lib/main.dart is missing in the repository root"
+            exit 1
+          fi
+          if [ ! -f android/app/build.gradle.kts ]; then
+            flutter create --platforms=android --project-name alfares_smart_agriculture .
+          fi
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <application|' "$MANIFEST"
+          fi
+          GRADLE=android/app/build.gradle.kts
+          if ! grep -q checkReleaseBuilds "$GRADLE"; then
+            printf '\nandroid {\n    lint {\n        checkReleaseBuilds = false\n        abortOnError = false\n    }\n}\n' >> "$GRADLE"
           fi
       - run: flutter pub get
       - name: Build release APK
