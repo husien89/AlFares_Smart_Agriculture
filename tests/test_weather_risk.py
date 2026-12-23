@@ -96,4 +96,71 @@ def test_frost_severity():
 )
 def test_non_finite_weather_values_are_rejected(field, value):
     with pytest.raises(ValueError):
-        make_weather(**{
+        make_weather(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("temperature_min_c", True),
+        ("temperature_max_c", "15"),
+        ("precipitation_mm", False),
+        ("wind_speed_kmh", "10"),
+        ("relative_humidity_pct", None),
+    ],
+)
+def test_invalid_weather_value_types_are_rejected(field, value):
+    with pytest.raises(TypeError):
+        make_weather(**{field: value})
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("precipitation_mm", -1),
+        ("wind_speed_kmh", -1),
+        ("relative_humidity_pct", -1),
+        ("relative_humidity_pct", 101),
+    ],
+)
+def test_weather_boundaries_are_enforced(field, value):
+    with pytest.raises(ValueError):
+        make_weather(**{field: value})
+
+
+def test_minimum_temperature_cannot_exceed_maximum():
+    with pytest.raises(ValueError, match="minimum temperature"):
+        make_weather(
+            temperature_min_c=20,
+            temperature_max_c=10,
+        )
+
+
+def test_timestamp_must_be_datetime():
+    with pytest.raises(TypeError):
+        make_weather(observed_at="2026-12-08T10:00:00Z")
+
+
+def test_timestamp_must_include_timezone():
+    with pytest.raises(ValueError, match="timezone"):
+        make_weather(observed_at=datetime(2026, 12, 8, 10, 0))
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"frost_threshold_c": float("nan")},
+        {"heavy_rain_threshold_mm": -1},
+        {"high_wind_threshold_kmh": float("inf")},
+        {"high_wind_threshold_kmh": "35"},
+        {"frost_threshold_c": True},
+    ],
+)
+def test_invalid_alert_thresholds_are_rejected(arguments):
+    with pytest.raises((TypeError, ValueError)):
+        assess_weather_risks(make_weather(), **arguments)
+
+
+def test_wrong_weather_object_is_rejected():
+    with pytest.raises(TypeError):
+        assess_weather_risks(None)
