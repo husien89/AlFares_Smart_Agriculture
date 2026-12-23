@@ -1,6 +1,3 @@
-cd /opt/alfaris/repo
-
-cat > tests/test_yield_model.py <<'PY'
 """Tests for the simplified yield scenario estimator."""
 
 import pytest
@@ -82,6 +79,3 @@ def test_notice_explains_model_limitations():
 
     assert "not a guaranteed forecast" in result["notice"]
     assert "calibration" in result["notice"]
-PY
-
-echo "تم إنشاء اختبارات الإنتاجية."
