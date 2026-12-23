@@ -1,8 +1,13 @@
+import 'dart:async';
 import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 
-const String apiUrl = 'http://192.168.10.24:8000';
+const String apiUrl = 'https://alfares-smart-agriculture-4.onrender.com';
+
+// The free server sleeps when idle and needs time to wake up.
+const Duration apiTimeout = Duration(seconds: 90);
 
 void main() => runApp(const AlfaresApp());
 
@@ -36,21 +41,22 @@ class _HomePageState extends State<HomePage> {
   Future<void> checkApi() async {
     setState(() {
       loading = true;
-      status = 'Checking...';
+      status = 'Checking... (first time may take a minute)';
     });
 
     String result;
     try {
-      final r = await http
-          .get(Uri.parse('$apiUrl/health'))
-          .timeout(const Duration(seconds: 15));
+      final response =
+          await http.get(Uri.parse('$apiUrl/health')).timeout(apiTimeout);
 
-      if (r.statusCode == 200) {
-        final data = jsonDecode(r.body);
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
         result = 'OK: $data';
       } else {
-        result = 'Server error: ${r.statusCode}';
+        result = 'Server error: ${response.statusCode}';
       }
+    } on TimeoutException {
+      result = 'The server did not respond. Please try again.';
     } catch (e) {
       result = 'Error: $e';
     }
