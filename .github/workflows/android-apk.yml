@@ -1,35 +1,48 @@
-```yaml
-name: Build Android APK
+name: APK
 
-on:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
+on: [push, workflow_dispatch]
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK
-        uses: actions/setup-java@v2
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          java-version: '11'
+          distribution: temurin
+          java-version: 17
 
-      - name: Build APK
-        run: ./gradlew assembleDebug
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Ensure Android platform exists
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android .
+          fi
+
+      - name: Add Android permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            for p in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
+              sed -i "/<manifest/a \    <uses-permission android:name=\"android.permission.$p\"/>" "$MANIFEST"
+            done
+          fi
+
+      - name: Get dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
 
       - name: Upload APK
-        uses: actions/upload-artifact@v2
+        uses: actions/upload-artifact@v4
         with:
-          name: android-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-```
-
-- This YAML defines a GitHub Actions workflow for building an Android APK.
-- It triggers on pushes to the `main` branch and can also be manually triggered.
-- It uses the latest Ubuntu runner and sets up JDK 11.
-- The APK is built using Gradle and uploaded as an artifact.
-- Ensure that your project has a `gradlew` script and is configured correctly for building.
+          name: alfares-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
