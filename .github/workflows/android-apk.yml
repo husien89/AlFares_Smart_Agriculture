@@ -1,20 +1,24 @@
-name: APK
+name: Build Android APK
 
-on: [push, workflow_dispatch]
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      - name: Setup Java
+      - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 17
+          java-version: '17'
 
-      - name: Setup Flutter
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
@@ -26,15 +30,6 @@ jobs:
             flutter create --platforms=android .
           fi
 
-      - name: Add Android permissions
-        run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            for p in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
-              sed -i "/<manifest/a \    <uses-permission android:name=\"android.permission.$p\"/>" "$MANIFEST"
-            done
-          fi
-
       - name: Get dependencies
         run: flutter pub get
 
@@ -44,5 +39,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: alfares-apk
+          name: android-apk
           path: build/app/outputs/flutter-apk/app-release.apk
