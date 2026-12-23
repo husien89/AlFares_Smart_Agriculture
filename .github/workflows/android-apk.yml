@@ -27,7 +27,16 @@ jobs:
       - name: Ensure Android platform exists
         run: |
           if [ ! -d "android" ]; then
-            flutter create --platforms=android .
+            flutter create --platforms=android --project-name al_fares_smart_agriculture .
+          fi
+
+      - name: Add Android permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if [ -f "$MANIFEST" ]; then
+            for p in INTERNET ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION CAMERA; do
+              sed -i "/<manifest/a \    <uses-permission android:name=\"android.permission.$p\"/>" "$MANIFEST"
+            done
           fi
 
       - name: Get dependencies
