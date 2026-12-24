@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -32,7 +33,7 @@ class AlfaresApp extends StatelessWidget {
           surface: field,
         ),
       ),
-      home: const HomePage(),
+      home: const LoginPage(),
     );
   }
 }
@@ -73,7 +74,16 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
-  void soon(String name) {
+  void open(String name) {
+    final Widget? page = switch (name) {
+      'Weather' => const WeatherPage(),
+      'Calculator' => const CalculatorPage(),
+      _ => null,
+    };
+    if (page != null) {
+      Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+      return;
+    }
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text('$name is coming soon')));
@@ -192,7 +202,7 @@ class _HomePageState extends State<HomePage> {
         borderRadius: BorderRadius.circular(16),
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => soon(name),
+          onTap: () => open(name),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -214,4 +224,239 @@ class _HomePageState extends State<HomePage> {
           ],
         ),
       );
+}
+
+class LoginPage extends StatefulWidget {
+  const LoginPage({super.key});
+
+  @override
+  State<LoginPage> createState() => _LoginPageState();
+}
+
+class _LoginPageState extends State<LoginPage> {
+  final form = GlobalKey<FormState>();
+  bool hidden = true;
+
+  // Demo only: checks the fields, does not verify any account.
+  void login() {
+    if (!form.currentState!.validate()) return;
+    Navigator.pushReplacement(
+        context, MaterialPageRoute(builder: (_) => const HomePage()));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Container(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [field, card, Color(0xFF5C4A1E)],
+          ),
+        ),
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: Form(
+              key: form,
+              child: Column(
+                children: [
+                  const Icon(Icons.agriculture, size: 80, color: wheat),
+                  const Text('AlFares Smart Agriculture',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 24, color: wheat)),
+                  const SizedBox(height: 32),
+                  TextFormField(
+                    decoration: const InputDecoration(
+                        labelText: 'Username or email',
+                        prefixIcon: Icon(Icons.person),
+                        border: OutlineInputBorder()),
+                    validator: (v) => (v ?? '').trim().isEmpty
+                        ? 'Enter your username'
+                        : null,
+                  ),
+                  const SizedBox(height: 16),
+                  TextFormField(
+                    obscureText: hidden,
+                    decoration: InputDecoration(
+                      labelText: 'Password',
+                      prefixIcon: const Icon(Icons.lock),
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        icon: Icon(
+                            hidden ? Icons.visibility : Icons.visibility_off),
+                        onPressed: () => setState(() => hidden = !hidden),
+                      ),
+                    ),
+                    validator: (v) => (v ?? '').length < 6
+                        ? 'At least 6 characters'
+                        : null,
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: FilledButton(
+                        onPressed: login, child: const Text('تسجيل الدخول')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class WeatherPage extends StatefulWidget {
+  const WeatherPage({super.key});
+
+  @override
+  State<WeatherPage> createState() => _WeatherPageState();
+}
+
+class _WeatherPageState extends State<WeatherPage> {
+  static const cities = {
+    'Damascus': (33.51, 36.29),
+    'Aleppo': (36.20, 37.16),
+    'Deir ez-Zor': (35.34, 40.14),
+    'Hasakah': (36.50, 40.75),
+  };
+  String city = 'Damascus';
+  late Future<Map<String, dynamic>> data = load();
+
+  Future<Map<String, dynamic>> load() async {
+    final (lat, lon) = cities[city]!;
+    final r = await http
+        .get(Uri.parse('https://api.open-meteo.com/v1/forecast'
+            '?latitude=$lat&longitude=$lon'
+            '&current=temperature_2m,relative_humidity_2m,wind_speed_10m'))
+        .timeout(const Duration(seconds: 20));
+    if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+    return jsonDecode(r.body)['current'] as Map<String, dynamic>;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Weather')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          DropdownButton<String>(
+            value: city,
+            isExpanded: true,
+            items: [
+              for (final c in cities.keys)
+                DropdownMenuItem(value: c, child: Text(c)),
+            ],
+            onChanged: (c) => setState(() {
+              city = c!;
+              data = load();
+            }),
+          ),
+          FutureBuilder(
+            future: data,
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snap.hasError) {
+                return FilledButton(
+                  onPressed: () => setState(() {
+                    data = load();
+                  }),
+                  child: const Text('Could not load. Try again'),
+                );
+              }
+              final w = snap.data!;
+              return Column(
+                children: [
+                  Text('${w['temperature_2m']} °C',
+                      style: const TextStyle(fontSize: 56, color: wheat)),
+                  Text('Humidity: ${w['relative_humidity_2m']}%'),
+                  Text('Wind: ${w['wind_speed_10m']} km/h'),
+                  const SizedBox(height: 16),
+                  const Text('Weather data by Open-Meteo.com'),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class CalculatorPage extends StatefulWidget {
+  const CalculatorPage({super.key});
+
+  @override
+  State<CalculatorPage> createState() => _CalculatorPageState();
+}
+
+class _CalculatorPageState extends State<CalculatorPage> {
+  final area = TextEditingController();
+  final rate = TextEditingController();
+  final percent = TextEditingController();
+  final price = TextEditingController();
+  String result = '';
+
+  @override
+  void dispose() {
+    for (final c in [area, rate, percent, price]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  void calculate() {
+    final a = double.tryParse(area.text);
+    final r = double.tryParse(rate.text);
+    final p = double.tryParse(percent.text);
+    final cost = double.tryParse(price.text) ?? 0;
+    setState(() {
+      if (a == null || r == null || p == null || a <= 0 || r <= 0 ||
+          p <= 0 || p > 100) {
+        result = 'Check the numbers';
+        return;
+      }
+      final kg = a * r / (p / 100);
+      result = 'Fertilizer: ${kg.toStringAsFixed(1)} kg\n'
+          'Cost: ${(kg * cost).toStringAsFixed(0)}';
+    });
+  }
+
+  Widget input(String label, TextEditingController c) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: TextField(
+          controller: c,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: InputDecoration(
+              labelText: label, border: const OutlineInputBorder()),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Fertilizer calculator')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          input('Area (dunum)', area),
+          input('Nutrient needed (kg per dunum)', rate),
+          input('Nutrient in fertilizer (%)', percent),
+          input('Price per kg (optional)', price),
+          FilledButton(onPressed: calculate, child: const Text('Calculate')),
+          const SizedBox(height: 24),
+          Text(result,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 22)),
+        ],
+      ),
+    );
+  }
 }
