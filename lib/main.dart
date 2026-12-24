@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 
 const String apiUrl = 'https://alfares-smart-agriculture-4.onrender.com';
 
@@ -78,6 +79,9 @@ class _HomePageState extends State<HomePage> {
     final Widget? page = switch (name) {
       'Weather' => const WeatherPage(),
       'Calculator' => const CalculatorPage(),
+      'Farms' => const FarmsPage(),
+      'Pest check' => const DiagnosePage(),
+      'Reports' => const SummaryPage(),
       _ => null,
     };
     if (page != null) {
@@ -161,7 +165,7 @@ class _HomePageState extends State<HomePage> {
             feature('Weather', Icons.cloud),
             feature('Calculator', Icons.calculate),
             feature('Satellite', Icons.satellite_alt),
-            feature('Soil', Icons.landscape),
+            feature('Farms', Icons.landscape),
             feature('Reports', Icons.description),
           ],
         ),
@@ -460,3 +464,191 @@ class _CalculatorPageState extends State<CalculatorPage> {
     );
   }
 }
+
+Future<dynamic> getJson(String path) async {
+  final r = await http.get(Uri.parse('$apiUrl$path')).timeout(apiTimeout);
+  if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+  return jsonDecode(utf8.decode(r.bodyBytes));
+}
+
+class FarmsPage extends StatefulWidget {
+  const FarmsPage({super.key});
+
+  @override
+  State<FarmsPage> createState() => _FarmsPageState();
+}
+
+class _FarmsPageState extends State<FarmsPage> {
+  final name = TextEditingController();
+  final region = TextEditingController();
+  late Future<dynamic> farms = getJson('/api/v1/farms');
+  bool saving = false;
+
+  @override
+  void dispose() {
+    name.dispose();
+    region.dispose();
+    super.dispose();
+  }
+
+  Future<void> add() async {
+    if (name.text.trim().isEmpty || region.text.trim().isEmpty) return;
+    setState(() => saving = true);
+    var message = 'Farm saved';
+    try {
+      final r = await http
+          .post(Uri.parse('$apiUrl/api/v1/farms'),
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'name': name.text.trim(),
+                'region': region.text.trim(),
+              }))
+          .timeout(apiTimeout);
+      if (r.statusCode != 201) throw Exception('HTTP ${r.statusCode}');
+      name.clear();
+      region.clear();
+    } catch (_) {
+      message = 'Could not confirm. Check the list before retrying';
+    }
+    if (!mounted) return;
+    setState(() {
+      saving = false;
+      farms = getJson('/api/v1/farms');
+    });
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Farms')),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          TextField(
+              controller: name,
+              decoration: const InputDecoration(labelText: 'Farm name')),
+          TextField(
+              controller: region,
+              decoration: const InputDecoration(labelText: 'Region')),
+          const SizedBox(height: 12),
+          FilledButton(
+              onPressed: saving ? null : add,
+              child: Text(saving ? 'Saving...' : 'Add farm')),
+          FutureBuilder(
+            future: farms,
+            builder: (context, snap) {
+              if (snap.connectionState != ConnectionState.done) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              if (snap.hasError) return const Text('Could not load farms');
+              return Column(
+                children: [
+                  for (final f in snap.data as List)
+                    ListTile(
+                      title: Text('${f['name']}'),
+                      subtitle: Text('${f['region']}'),
+                    ),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class SummaryPage extends StatelessWidget {
+  const SummaryPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Summary')),
+      body: FutureBuilder(
+        future: getJson('/api/v1/dashboard'),
+        builder: (context, snap) {
+          if (snap.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snap.hasError) {
+            return const Center(child: Text('Could not load the summary'));
+          }
+          return ListView(
+            children: [
+              for (final e in (snap.data as Map).entries)
+                ListTile(
+                  title: Text('${e.key}'.replaceAll('_', ' ')),
+                  subtitle: Text('${e.value}'),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class DiagnosePage extends StatefulWidget {
+  const DiagnosePage({super.key});
+
+  @override
+  State<DiagnosePage> createState() => _DiagnosePageState();
+}
+
+class _DiagnosePageState extends State<DiagnosePage> {
+  bool sending = false;
+  String result = '';
+
+  Future<void> send(ImageSource source) async {
+    setState(() {
+      sending = true;
+      result = '';
+    });
+    var text = '';
+    try {
+      final photo = await ImagePicker()
+          .pickImage(source: source, maxWidth: 1280, imageQuality: 80);
+      if (photo != null) {
+        final request = http.MultipartRequest(
+            'POST', Uri.parse('$apiUrl/api/v1/diagnose'));
+        request.files
+            .add(await http.MultipartFile.fromPath('file', photo.path));
+        final r = await http.Response.fromStream(
+                await request.send().timeout(apiTimeout))
+            .timeout(apiTimeout);
+        if (r.statusCode != 200) throw Exception('HTTP ${r.statusCode}');
+        final body = jsonDecode(utf8.decode(r.bodyBytes));
+        text = '${body['data']['disease_name']}\n'
+            '${body['data']['recommendation']}\n\n'
+            'Report: ${body['qr_link']}';
+      }
+    } catch (e) {
+      text = 'Failed: $e';
+    }
+    if (!mounted) return;
+    setState(() {
+      sending = false;
+      result = text;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(title: const Text('Pest check (demo)')),
+      body: ListView(
+        padding: const EdgeInsets.all(24),
+        children: [
+          const Text('Demo only: no AI analyzes the photo yet. '
+              'Do not choose a pesticide based on this.'),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+              onPressed: sending ? null : () => send(ImageSource.camera),
+              icon: const Icon(Icons.camera_alt),
+              label: const Text('Take photo')),
+          OutlinedButton.icon(
+              onPressed: sending ? null : () => send(ImageSource.gallery),
+        
