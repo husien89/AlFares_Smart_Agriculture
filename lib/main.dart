@@ -651,4 +651,5 @@ class _DiagnosePageState extends State<DiagnosePage> {
               label: const Text('Take photo')),
           OutlinedButton.icon(
               onPressed: sending ? null : () => send(ImageSource.gallery),
+            Icons.photo
         
